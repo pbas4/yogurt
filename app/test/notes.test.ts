@@ -56,6 +56,81 @@ function setup(o: { source?: string; summaryLanguage?: () => string; me?: string
 }
 
 describe('hookNotes', () => {
+  it('uses the pinned default for the first manual summary, even after the global default changes', async () => {
+    const s = setup()
+    const template = s.store.saveSummaryTemplate({ name: 'Planning', instructions: 'List release blockers.' })
+    s.store.chooseSummaryTemplate(template.id)
+    const m = s.store.createMeeting({ title: 'Release', state: 'stopped', startedAt: 1, endedAt: 2, app: null,
+      eventId: null, attendees: [], summaryManual: true })
+    s.store.setNotes(m.id, { mine: 'The release is delayed by two weeks.' })
+    s.store.chooseSummaryTemplate('')
+    s.stopWith(m); s.transcribed()
+    expect(s.notes.written(m.id)).toBeUndefined()
+    await s.notes.writeAgain(m.id)
+    expect(s.prompts[0]).toContain('List release blockers.')
+    expect(s.store.notes(m.id).mine).toBe('The release is delayed by two weeks.')
+  })
+
+  it('uses the meeting template for automatic notes and the latest version for manual regeneration', async () => {
+    const s = setup(), id = s.m.id
+    const template = s.store.saveSummaryTemplate({ name: 'Recap', instructions: 'Only deadlines.' })
+    s.store.chooseSummaryTemplate(template.id, id)
+    s.stop(); s.transcribed(); await s.notes.written(id)
+    expect(s.prompts[0]).toContain('Only deadlines.')
+    const original = s.store.notes(id)
+    s.store.saveSummaryTemplate({ ...template, instructions: 'Only proposals.' })
+    expect(s.store.notes(id)).toEqual(original)
+    await s.notes.writeAgain(id, 'Use Dutch.')
+    const rewrite = s.prompts.find(p => p.includes('Only proposals.'))!
+    expect(rewrite).not.toContain('Only deadlines.')
+    expect(rewrite.indexOf('Use Dutch.')).toBeGreaterThan(rewrite.indexOf('Only proposals.'))
+    s.store.deleteSummaryTemplate(template.id)
+    await s.notes.writeAgain(id)
+    const last = s.prompts.filter(p => p.includes('Write the notes for this meeting')).at(-1)!
+    expect(last).toContain('## <topic>')
+    expect(last).not.toContain('Only proposals.')
+    expect(last).not.toContain('Use Dutch.')
+  })
+
+  it('keeps the previous edited summary when a custom template yields an empty reply', async () => {
+    const s = setup({ reply: '  ' }), id = s.m.id
+    const template = s.store.saveSummaryTemplate({ name: 'Review', instructions: 'Only open questions.' })
+    s.store.chooseSummaryTemplate(template.id, id)
+    s.notes.setEnhanced(id, 'Manual decision.')
+    await s.notes.writeAgain(id)
+    expect(s.notes.view(id)).toMatchObject({ status: 'failed', enhanced: 'Manual decision.', edited: true })
+    expect(s.store.notes(id)).toMatchObject({ enhanced: 'Manual decision.', edited: true })
+  })
+
+  it.each([false, true])('stops quiet retries after a blank template reply unless attendees change again (%s)', async changeAgain => {
+    vi.useFakeTimers()
+    try {
+      const s = setup({ reply: '  ', during: () => {
+        if (changeAgain && s.prompts.length === 1) {
+          s.store.updateMeeting(s.m.id, { attendees: [{ name: 'Bo Park', email: null }] })
+          s.notes.applyPeople(s.m.id)
+        }
+      } })
+      const id = s.m.id
+      const template = s.store.saveSummaryTemplate({ name: 'Review', instructions: 'Only open questions.' })
+      s.store.chooseSummaryTemplate(template.id, id)
+      s.store.setNotes(id, { enhanced: 'Original summary', edited: false })
+      s.store.setWrittenWith(id, attendeeMembership([]))
+      s.store.updateMeeting(id, { state: 'done', attendees: [{ name: 'Ann Lee', email: null }] })
+      s.notes.applyPeople(id)
+      expect(s.sent.at(-1)?.peopleChanged).toBe(false)
+      // The fixture uses a 30 ms debounce. Allow five opportunities to retry.
+      await vi.advanceTimersByTimeAsync(150)
+      expect(s.prompts).toHaveLength(changeAgain ? 2 : 1)
+      expect(s.prompts[0]).toContain('Only open questions.')
+      if (changeAgain) expect(s.prompts[1]).toContain('Bo Park')
+      expect(s.store.notes(id)).toMatchObject({ enhanced: 'Original summary', edited: false })
+      expect(s.store.writtenWith(id)).toBe(attendeeMembership([]))
+      expect(s.sent.at(-1)).toMatchObject({ enhanced: 'Original summary', status: 'done', peopleChanged: true })
+      expect(s.notes.view(id).peopleChanged).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+
   it('refreshes the list when post-recording transcription becomes a queued summary', async () => {
     let release!: () => void
     const s = setup({ load: new Promise<void>(resolve => { release = resolve }) })

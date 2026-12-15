@@ -7,7 +7,7 @@ import { toasts } from './TrashToast'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useNoteGlyphAlignment, useNotePopover } from '../useNotePopover'
 import { Lock, Pencil, Plus, Trash2, Users } from './Icons'
-import type { CalEvent, Meeting, Person } from '../../../shared/types'
+import type { AttendeeContext, AttendeeReason, CalEvent, Meeting, Person } from '../../../shared/types'
 import { t } from '../../../shared/i18n'
 import { compactCount } from '../i18n'
 
@@ -19,6 +19,14 @@ export function personName(name: string): string {
   const person = parsePerson(name)
   if (!person?.email || person.name !== person.email) return person?.name ?? name
   return emailName(person.email)
+}
+
+export function attendeeReason(reason: AttendeeReason): string {
+  if (reason.source === 'invite') return t('On the calendar invite')
+  const { listed, total } = reason
+  if (reason.source === 'title') return t('Listed in {listed} of the last {total} meetings with this title', { listed, total })
+  return total === 1 ? t('Listed in the last meeting in this series')
+    : t('Listed in {listed} of the last {total} meetings in this series', { listed, total })
 }
 
 /** Accept a display name, an email address, or a name followed by an address in angle brackets. */
@@ -87,15 +95,21 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
   const [adding, setAdding] = useState(() => !m.attendees.some(p => !same(p.name, me)))
   const [focused, setFocused] = useState(false)
   const [known, setKnown] = useState<Person[]>([]), [events, setEvents] = useState<CalEvent[]>([])
+  const [context, setContext] = useState<AttendeeContext>()
   const [active, setActive] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ p: Person; i: number } | null>(null)
   const listId = useId()
-  const suggestions = attendeeSuggestions(text, known, m.attendees, me, events, m.eventId)
+  const suggestions = context ? attendeeSuggestions(text, known, m.attendees, me, events, m.eventId, context) : []
   const activeIndex = suggestions.findIndex(p => searchPersonKey(p) === active)
   useEffect(() => {
     let sequence = 0
     const load = () => {
       const current = ++sequence
+      void window.yogurt.directory.context(m.id).then(data => {
+        if (current === sequence) setContext(data)
+      }, () => {
+        if (current === sequence) setContext({ ownEmails: m.ownEmail ? [m.ownEmail] : [], saved: [], history: [] })
+      })
       void window.yogurt.search.people().then(p => { if (current === sequence) setKnown(p) }, () => {})
       void window.yogurt.calendar.day(m.eventStartedAt ?? m.startedAt).then(day => {
         if (current === sequence) setEvents(day.status === 'granted' ? day.events : [])
@@ -105,7 +119,7 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
     const offPeople = window.yogurt.meetings.onChange(load), offCalendar = window.yogurt.calendar.onChange(load)
     const offEvents = window.yogurt.calendar.onEventsChange(load)
     return () => { sequence++; offPeople(); offCalendar(); offEvents() }
-  }, [m.id, m.startedAt, m.eventStartedAt, m.eventId])
+  }, [m.id, m.startedAt, m.eventStartedAt, m.eventId, m.ownEmail, m.title, m.eventTitle])
   const input = useRef<HTMLInputElement>(null)
   const card = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
@@ -131,7 +145,7 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
   }
   const add = async (p = parsePerson(text)) => {
     if (!p || m.attendees.some(a => p.email?.trim() && a.email?.trim() ? same(a.email, p.email) : same(a.name, p.name))) return
-    if (await change('add', p)) { setText(''); setActive(null); input.current?.focus() }
+    if (await change('add', { name: p.name, email: p.email })) { setText(''); setActive(null); input.current?.focus() }
   }
   const showList = (p: Person, before?: Person[]) => {
     focusAfterEdit.current = { key: searchPersonKey(p), index: editing!.i, before }
@@ -188,13 +202,14 @@ function Card({ m, me, motionProps, chip, onClose }: { m: Meeting; me: string; m
               placeholder={t('Name or email')} aria-label={t('Add an attendee')} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
               className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted" />
           </div>}
-          {adding && focused && suggestions.length > 0 && <ul id={listId} role="listbox" aria-label={t('People')} className="mt-1">
+          {adding && focused && suggestions.length > 0 && <ul id={listId} role="listbox" aria-label={t('People')} className="mt-1 max-h-56 overflow-y-auto overscroll-contain">
             {suggestions.map((p, i) => <li key={searchPersonKey(p)} id={`${listId}-${i}`} role="option" aria-selected={i === activeIndex}
               onMouseDown={e => e.preventDefault()} onMouseMove={() => setActive(searchPersonKey(p))} onClick={() => void add(p)}
               className={`person-row flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] hover:bg-[var(--line)] ${i === activeIndex ? 'bg-[var(--line)]' : ''}`}>
               <Users size={14} aria-hidden="true" className="shrink-0 text-muted" />
               <span className="min-w-0"><span className="block truncate">{personName(p.name)}</span>
-                {p.email && <span className="block truncate text-xs text-muted">{p.email}</span>}</span>
+                {p.email && <span className="block truncate text-xs text-muted">{p.email}</span>}
+                {p.reason && <span className="block text-xs leading-4 text-muted">{attendeeReason(p.reason)}</span>}</span>
             </li>)}
           </ul>}
         {attendeePrivacy(focused, text) && <p data-testid="people-private" className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-muted">

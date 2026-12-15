@@ -51,6 +51,16 @@ func waitForYogurt(tries: Int) -> Int32? {
   return nil
 }
 
+// A local build can coexist with the official one. Launch the exact bundle containing this helper.
+func launchTarget(_ executable: String) -> [String] {
+  let helper = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+  let parent = helper.deletingLastPathComponent().appendingPathComponent("../../..").standardizedFileURL
+  if parent.pathExtension == "app", Bundle(url: parent)?.bundleIdentifier == "so.yogurt.local" {
+    return [parent.path]
+  }
+  return ["-b", "so.yogurt.app"]
+}
+
 var fd = connectOnce()
 if fd == nil && env["YOGURT_MCP_NO_LAUNCH"] == nil {
   // the person quit Yogurt: an AI app doesn't bring it back until they open it themselves (#147)
@@ -59,7 +69,7 @@ if fd == nil && env["YOGURT_MCP_NO_LAUNCH"] == nil {
   // --started-by=ai-app: and it watches for no calls until the person opens it (#147)
   let open = Process()
   open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-  open.arguments = ["-g", "-b", "so.yogurt.app", "--args", "--hidden", "--started-by=ai-app"]
+  open.arguments = ["-g"] + launchTarget(CommandLine.arguments[0]) + ["--args", "--hidden", "--started-by=ai-app"]
   try? open.run(); open.waitUntilExit()
   fd = waitForYogurt(tries: 60)
 }

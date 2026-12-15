@@ -1,5 +1,7 @@
 # Build and run Yogurt locally
 
+For the personal Mac build, see [Yogurt Local](Yogurt-Local.md) for installation, meeting tools, and reviewed upgrades.
+
 ## You need
 
 - Node.js 24 and pnpm 10.7.0

@@ -11,6 +11,7 @@ import { attendeeMembership, companyDomain, isRoom, matchingOwnEmail, mergeNamed
 import type { MeetingSearch, SearchResult } from '../shared/types'
 import type { FolderSuggestionRecord } from '../shared/folderSuggestion'
 import { unusedPreparedNote } from '../shared/agendaNote'
+import { validTemplate, templateNameTaken, type SummaryTemplate, type TemplateChoices } from '../shared/summaryTemplates'
 import { speakerOrder } from '../shared/speakerColors'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -274,6 +275,13 @@ export class Store {
         id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id TEXT NOT NULL UNIQUE REFERENCES meetings(id) ON DELETE CASCADE,
         mine TEXT NOT NULL DEFAULT '', enhanced TEXT, edited INTEGER NOT NULL DEFAULT 0);
 
+      CREATE TABLE IF NOT EXISTS summary_templates (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0);
+      CREATE UNIQUE INDEX IF NOT EXISTS summary_template_default ON summary_templates(is_default) WHERE is_default = 1;
+      CREATE TABLE IF NOT EXISTS meeting_templates (
+        meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+        template_id TEXT NOT NULL REFERENCES summary_templates(id) ON DELETE CASCADE);
+
       CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='id');
       CREATE TRIGGER IF NOT EXISTS segments_ai AFTER INSERT ON segments BEGIN
         INSERT INTO segments_fts(rowid, text) VALUES (new.id, new.text); END;
@@ -369,6 +377,8 @@ export class Store {
     if (!(this.db.prepare('PRAGMA table_info(chat_turns)').all() as Row[]).some((r) => r.name === 'stopped')) this.db.exec('ALTER TABLE chat_turns ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0')
     const hadPeople = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'people'").get()
     this.db.exec('CREATE TABLE IF NOT EXISTS people (email TEXT PRIMARY KEY, display_name TEXT, seen_names TEXT NOT NULL DEFAULT "[]", first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL)')
+    // Explicit contacts are independent of observed aliases and the names shown on saved meetings.
+    this.db.exec('CREATE TABLE IF NOT EXISTS saved_people (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, name_key TEXT NOT NULL)')
     if (!hadPeople) backfillPeople(this.db)
     companionTables(this.db)
     // chat across meetings: its chunks, vectors and saved conversations (library/store.ts)
@@ -474,6 +484,8 @@ export class Store {
       const titleSource = m.titleSource ?? sourceOf(m.title, m.eventId)
       this.db.prepare('INSERT INTO meetings (id, title, started_at, ended_at, event_id, app, attendees, state, language, title_source, duration_ms, event_started_at, event_ended_at, event_title, event_calendar_name, event_calendar_source, source, source_id, transcription_pending, transcription_deferred, own_email, keep_attendees, summary_manual, transcription_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, m.title, m.startedAt, m.endedAt, m.eventId, m.app, JSON.stringify(m.attendees), m.state, language, titleSource, m.durationMs ?? null, m.eventStartedAt ?? null, m.eventEndedAt ?? null, m.eventTitle ?? null, m.eventCalendarName ?? null, m.eventCalendarSource ?? null, m.source ?? null, m.sourceId ?? null, Number(!!m.transcriptionPending), Number(!!m.transcriptionDeferred), ownEmail, Number(!!m.keepAttendees), Number(!!m.summaryManual), m.transcriptionState ?? null, m.createdAt ?? Date.now())
+      // Pin the choice at creation, including for a prepared note. Later defaults affect new meetings only.
+      this.db.prepare('INSERT INTO meeting_templates (meeting_id, template_id) SELECT ?, id FROM summary_templates WHERE is_default = 1').run(id)
       rememberPeople(this.db, m.attendees)
       if (m.trashedAt != null) this.trashMeeting(id, m.trashedAt)
       if (m.folderId !== undefined) this.addToFolder(m.folderId, id)
@@ -739,6 +751,45 @@ export class Store {
       for (const s of list) up.run(segmentSpeaker(s.speaker), s.id)
       this.db.exec('COMMIT')
     } catch (e) { this.db.exec('ROLLBACK'); throw e }
+  }
+
+  /** Templates are local preferences. Removing a template drops only its links, never a note. */
+  summaryTemplate(meetingId: string): SummaryTemplate | undefined {
+    const row = this.db.prepare(`SELECT t.id, t.name, t.instructions FROM meeting_templates m
+      JOIN summary_templates t ON t.id = m.template_id WHERE m.meeting_id = ?`).get(meetingId)
+    return validTemplate(row) && row.id ? { id: row.id, name: row.name, instructions: row.instructions } : undefined
+  }
+  summaryTemplates(meetingId?: string): TemplateChoices {
+    const rows = this.db.prepare('SELECT * FROM summary_templates ORDER BY name COLLATE NOCASE').all()
+    const templates = rows.flatMap(row => validTemplate(row) && row.id ? [{ id: row.id, name: row.name, instructions: row.instructions }] : [])
+    const selected = meetingId === undefined ? rows.find(r => r.is_default)?.id : this.summaryTemplate(meetingId)?.id
+    return { templates, selectedId: templates.find(t => t.id === selected)?.id ?? '' }
+  }
+  saveSummaryTemplate(draft: unknown): SummaryTemplate {
+    if (!validTemplate(draft) || templateNameTaken(this.summaryTemplates().templates, draft)) throw new Error('Invalid summary template')
+    const id = draft.id ?? randomUUID(), name = draft.name.trim(), instructions = draft.instructions.trim()
+    if (draft.id === undefined) {
+      this.db.prepare('INSERT INTO summary_templates (id, name, instructions) VALUES (?, ?, ?)').run(id, name, instructions)
+    } else if (!this.db.prepare('UPDATE summary_templates SET name = ?, instructions = ? WHERE id = ?').run(name, instructions, id).changes) {
+      throw new Error('Unknown summary template')
+    }
+    return { id, name, instructions }
+  }
+  deleteSummaryTemplate(id: string) {
+    this.db.prepare('DELETE FROM summary_templates WHERE id = ?').run(id)
+  }
+  chooseSummaryTemplate(id: string, meetingId?: string) {
+    this.writeAtomically(() => {
+      if (meetingId === undefined) {
+        this.db.prepare('UPDATE summary_templates SET is_default = 0 WHERE is_default = 1').run()
+        if (id && !this.db.prepare('UPDATE summary_templates SET is_default = 1 WHERE id = ?').run(id).changes) throw new Error('Unknown summary template')
+      } else if (id) {
+        this.db.prepare(`INSERT INTO meeting_templates (meeting_id, template_id) VALUES (?, ?)
+          ON CONFLICT(meeting_id) DO UPDATE SET template_id = excluded.template_id`).run(meetingId, id)
+      } else {
+        this.db.prepare('DELETE FROM meeting_templates WHERE meeting_id = ?').run(meetingId)
+      }
+    })
   }
 
   /** edited: the person changed the enhanced notes since they were written */

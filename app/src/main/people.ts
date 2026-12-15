@@ -1,7 +1,37 @@
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Person } from './store'
-import { attendeeMembership, companyDomain, isRoom, personEmail, resolvedPersonName } from '../shared/people'
+import type { Person, Store } from './store'
+import type { AttendeeSuggestion, DirectoryProblem, SavedPerson } from '../shared/types'
+import { attendeeMembership, companyDomain, isRoom, normalizedEmail, personEmail, resolvedPersonName } from '../shared/people'
 import { searchPersonKey, uniqueSearchPeople } from '../shared/searchPeople'
+import { genericTitle } from './titles'
+
+export function savedPeople(db: DatabaseSync): SavedPerson[] {
+  return db.prepare('SELECT id, name, email FROM saved_people ORDER BY name_key, email').all() as SavedPerson[]
+}
+
+export function savePerson(db: DatabaseSync, id: unknown, value: unknown): DirectoryProblem | null {
+  if (!value || typeof value !== 'object' || !('name' in value) || typeof value.name !== 'string'
+    || (id !== null && typeof id !== 'string')) return 'invalid'
+  const name = value.name.trim().replace(/\s+/g, ' ')
+  const raw = 'email' in value ? value.email : null
+  const email = normalizedEmail(raw)
+  if (!name || name.length > 200 || (email && email.length > 200) || isRoom({ name, email })
+    || (raw != null && (typeof raw !== 'string' || (raw.trim() && !email)))) return 'invalid'
+  if (id !== null && !db.prepare('SELECT 1 FROM saved_people WHERE id = ?').get(id)) return 'missing'
+  const key = searchPersonKey({ name, email: null })
+  if (db.prepare(`SELECT 1 FROM saved_people WHERE id IS NOT ? AND
+    (email = ? OR (name_key = ? AND (email IS NULL OR ? IS NULL)))`).get(id, email, key, email)) return 'duplicate'
+  db.prepare(`INSERT INTO saved_people (id, name, email, name_key) VALUES (?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET name = excluded.name, email = excluded.email, name_key = excluded.name_key`)
+    .run(id ?? randomUUID(), name, email, key)
+  return null
+}
+
+export function removePerson(db: DatabaseSync, id: unknown): boolean {
+  return typeof id === 'string' && !!db.prepare('DELETE FROM saved_people WHERE id = ?').run(id).changes
+}
+
 type PersonRow = { display_name: string | null; seen_names: string; first_seen: number; last_seen: number }
 export function rememberPeople(db: DatabaseSync, people: Person[], at = Date.now()) {
   const get = db.prepare('SELECT * FROM people WHERE email = ?')
@@ -23,10 +53,78 @@ export function resolvePeople(db: DatabaseSync, people: Person[]): Person[] {
   })
 }
 
+// EventKit and linked calendars append the original occurrence time with ':' and '|' respectively.
+// A moved EventKit instance may also carry an occurrence-specific /RID suffix.
+function seriesKey(id: string | null) {
+  const parts = id?.match(/^(.+)([:|])\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/)
+  if (!parts) return null
+  return parts[2] === ':' ? parts[1].replace(/\/RID=\d+$/, '') : parts[1]
+}
+
+function distinctiveTitle(title: string) {
+  if (genericTitle(title)) return ''
+  const key = title.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+  const words = key.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  if (!words || /^(?:(?:daily|weekly|monthly|team|project|untitled|new|quick) )*(?:1 1|1 on 1|one on one|sync|stand ?up|catch ?up|check ?in|meeting|planning|review|call|demo|update|retro|retrospective)(?: meeting)?$/.test(words)) return ''
+  return key
+}
+
+const recentMeetings = 5
+
+/** Up to five completed meetings per signal. Only fetch attendee JSON for matching meetings. */
+export function attendeeHistory(store: Store, id: string): AttendeeSuggestion[] {
+  const current = store.meeting(id)
+  if (!current || current.trashedAt != null) return []
+  const series = seriesKey(current.eventId)
+  const title = distinctiveTitle(current.eventTitle || current.title)
+  if (!series && !title) return []
+  const before = Math.min(Date.now(), current.eventStartedAt ?? current.startedAt)
+  const sameSeries: string[] = []
+  const sameTitle: { id: string; key: string | null }[] = []
+  const occurrences = new Map<string, number>()
+  // In manual-summary mode a finished call stays stopped. Live transcription clears its
+  // pending flag, while transcription from a saved recording also sets its state to done.
+  const rows = store.db.prepare(`SELECT id, event_id, title, event_title FROM meetings
+    WHERE id <> ? AND trashed_at IS NULL AND started_at < ? AND ended_at BETWEEN started_at AND ?
+      AND (state = 'done' OR (state = 'stopped' AND summary_manual = 1 AND transcription_pending = 0
+        AND (transcription_state IS NULL OR transcription_state = 'done')))
+      AND coalesce(event_started_at, started_at) < ? AND coalesce(event_ended_at, ended_at) <= ?
+    ORDER BY coalesce(event_started_at, started_at) DESC, id DESC`).iterate(id, before, before, before, before)
+  for (const row of rows) {
+    const eventId = row.event_id as string | null
+    if (eventId && eventId === current.eventId) continue
+    const previousSeries = seriesKey(eventId)
+    if (series && previousSeries === series) {
+      if (sameSeries.length < recentMeetings) sameSeries.push(String(row.id))
+    } else if (title && distinctiveTitle(String(row.event_title || row.title)) === title) {
+      sameTitle.push({ id: String(row.id), key: previousSeries })
+      if (previousSeries) occurrences.set(previousSeries, (occurrences.get(previousSeries) ?? 0) + 1)
+    }
+    if (!series && sameTitle.length === recentMeetings || !title && sameSeries.length === recentMeetings) break
+  }
+  // One-off invitations have dated IDs too. Exclude a different series only when it actually repeats.
+  const matches = { series: sameSeries, title: sameTitle
+    .filter(({ key }) => !series || !key || occurrences.get(key) === 1).slice(0, recentMeetings).map(row => row.id) }
+  const get = store.db.prepare('SELECT attendees FROM meetings WHERE id = ?')
+  return (['series', 'title'] as const).flatMap(source => {
+    const meetings = matches[source].map(meetingId => {
+      const people = JSON.parse(String(get.get(meetingId)!.attendees)) as Person[]
+      return people.filter(p => !isRoom(p))
+    })
+    const { meetingCounts } = indexMeetingPeople(store.db, meetings)
+    return [...meetingCounts].filter(([, listed]) => source === 'series' || listed >= 2)
+      .map(([person, listed]) => ({ ...person, reason: { source, listed, total: meetings.length } }))
+  })
+}
+
 /** The same search identity drives the meeting count and the meetings opened for that person. */
 export function searchPeopleIndex(db: DatabaseSync) {
   const rows = db.prepare('SELECT attendees FROM meetings WHERE trashed_at IS NULL ORDER BY started_at DESC, id DESC').all()
   const meetings = rows.map(row => (JSON.parse(String(row.attendees)) as Person[]).filter(p => !isRoom(p)))
+  return indexMeetingPeople(db, meetings)
+}
+
+function indexMeetingPeople(db: DatabaseSync, meetings: Person[][]) {
   const people = resolvePeople(db, uniqueSearchPeople(meetings.flat()))
   const byKey = new Map(people.map(p => [searchPersonKey(p), p]))
   const aliases = new Map<string, Person | null>()

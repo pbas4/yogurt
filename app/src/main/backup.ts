@@ -98,7 +98,8 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
   if (!add.length && !chats.length && !folders.length && !tables(from).has('people') && !tables(from).has('own_emails')) return { added: [], skipped }
   // a backup from when voices had letters (Speaker A, B): those lines come in as Them, as this database's own did
   const lettered = tables(from).has('speakers')
-  const plan = plans(into, from, [{ table: 'meetings', column: 'id' }, ...meetingTables(into)])
+  // A meeting archive must never enable another profile's model instructions.
+  const plan = plans(into, from, [{ table: 'meetings', column: 'id' }, ...meetingTables(into).filter(t => t.table !== 'meeting_templates')])
   const carried = plans(into, from, carriedTables(into))
   const chatTables = carried.filter((p) => p.table !== 'folders'), folderTable = carried.filter((p) => p.table === 'folders')
   into.exec('BEGIN')
@@ -162,6 +163,8 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
     snap.exec('DROP TABLE IF EXISTS companion_changes; DROP TABLE IF EXISTS companion_devices; DROP TABLE IF EXISTS companion_meta')
     // Share credentials belong to this computer's keychain, never to an exported backup.
     snap.exec('DROP TABLE IF EXISTS meeting_shares')
+    // Keep the private directory and template preferences local. Attendee lists and summaries travel with each meeting.
+    snap.exec('DROP TABLE IF EXISTS meeting_templates; DROP TABLE IF EXISTS summary_templates; DROP TABLE IF EXISTS saved_people')
     if (columns(snap, 'meetings').some((c) => c.name === 'trashed_at')) snap.prepare('DELETE FROM meetings WHERE trashed_at IS NOT NULL').run()
     // and VACUUM so none of it is left in the file's free pages
     snap.exec('VACUUM')

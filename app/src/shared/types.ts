@@ -11,6 +11,7 @@ import type { WidgetLayout, WidgetSurface } from './widgetMorph'
 import type { ContextChip, ContextTarget } from './askContext'
 import type { FolderAppearance } from './folderAppearance'
 import type { LiveWord } from './liveWords'
+import type { TemplateChoices, TemplateDraft } from './summaryTemplates'
 import type { Meeting, MeetingCard as StoredMeetingCard, Person, Segment, SnippetPart, Folder } from '../main/store'
 import type { CalEvent, CalendarSource, CalendarStatus } from '../main/calendar'
 /** a connected calendar link, as the window sees it: never its address */
@@ -154,6 +155,14 @@ export type YogurtApi = {
     onSpeakers(cb: (meetingId: string) => void): () => void
     /** current unfinished words are replayed on subscribe, then updated live (text empty: the partial is over) */
     onPartial(cb: (p: TranscriptPartial) => void): () => void
+  }
+  templates: {
+    /** Without a meeting ID, get and choose refer to the default for new meetings. */
+    get(meetingId?: string): Promise<TemplateChoices>
+    choose(id: string, meetingId?: string): Promise<TemplateChoices>
+    save(draft: TemplateDraft): Promise<TemplateChoices>
+    remove(id: string): Promise<TemplateChoices>
+    onChange(cb: () => void): () => void
   }
   /** the person's own notes and the enhanced notes written after the meeting (Markdown) */
   notes: {
@@ -443,6 +452,12 @@ export type YogurtApi = {
     /** English only or Multi-language: the meeting being recorded and the next ones */
     setSpoken(v: import('./spoken').Spoken): Promise<void>
   }
+  directory: {
+    list(): Promise<SavedPerson[]>
+    save(id: string | null, person: Person): Promise<DirectoryProblem | null>
+    remove(id: string): Promise<boolean>
+    context(meetingId: string): Promise<AttendeeContext>
+  }
   /** finds meetings by date, title, attendees, folders, transcript and notes; nothing typed: the latest. folder: only the meetings in it */
   search: {
     query(q: string, folder?: string, people?: Person[]): Promise<SearchResult[]>
@@ -534,6 +549,11 @@ export type AgendaEvent = CalEvent & { note?: { id: string; state: Meeting['stat
 export type StartResult = { id: string; alreadyRecording?: true; resumeRequested?: true } | { error: 'gone' | 'failed' }
 /** one meeting found: parts is a piece of its notes or transcript, hit on the words matched */
 export type SearchPerson = Person & { count: number }
+export type SavedPerson = Person & { id: string }
+export type DirectoryProblem = 'invalid' | 'duplicate' | 'missing'
+export type AttendeeReason = { source: 'invite' } | { source: 'series' | 'title'; listed: number; total: number }
+export type AttendeeSuggestion = Person & { reason?: AttendeeReason }
+export type AttendeeContext = { saved: Person[]; history: AttendeeSuggestion[]; ownEmails: string[]; ownNames?: string[] }
 export type SearchField = 'title' | 'mine' | 'summary' | 'transcript'
 export type MeetingSearch = {
   text: string; people?: Person[]; folders?: string[]; companies?: string[]; date?: import('./searchQuery').SearchDate

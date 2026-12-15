@@ -537,6 +537,50 @@ it('excludes the owner in the shared title prompt and rejects names despite mode
   expect(await ask(llm)).toBe('')
 })
 
+describe('custom summary templates', () => {
+  const meeting = { title: 'Review', attendees: [] }
+  const template = 'One paragraph under "Risks". No action list.'
+  const segments = [seg('me', 0, 'Friday is at risk.')]
+
+  it.each(['## Risks\nFriday is at risk.', '## Risks\n- **Sam:** Friday is at risk.'])('preserves custom prose and skips both default next-steps passes (%s)', async reply => {
+    const calls: string[] = []
+    const md = await enhanceWithPass({ meeting, segments, template, language: 'en', mine: 'risk', summaryLanguage: 'nl' }, {
+      contextSize: 32_000, count: async xs => xs.map(words),
+      chat: async p => { calls.push(p); return reply },
+    }, () => {})
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain(JSON.stringify(template))
+    expect(calls[0]).toContain('Dutch')
+    expect(calls[0]).toContain('Never make anything up.')
+    expect(calls[0]).not.toContain('## Next steps')
+    expect(calls[0]).not.toContain('## <topic>')
+    expect(md).toBe(reply)
+  })
+
+  it('counts the template and applies it only to the final long-meeting prompt before the one-time rewrite', async () => {
+    const counted: string[] = [], parts: string[] = [], final: string[] = []
+    const note = 'Two sentences in Spanish.'
+    const long = Array.from({ length: 400 }, (_, i) => seg(i % 2 ? 'me' : 'them', i, 'topic' + i + ' detail'.repeat(20)))
+    await enhanceWithPass({ meeting, segments: long, template, note, language: 'en', mine: '' }, {
+      contextSize: 8192, count: async xs => { counted.push(xs[0]); return xs.map(words) },
+      chat: async (p, _token, options) => {
+        if (options?.summary) { parts.push(p); return '### Risks\n- Late deadline' }
+        final.push(p); return 'Un riesgo.'
+      },
+    }, () => {}, undefined, [{ lines: transcriptText(long).split('\n').slice(0, 100), summary: '### Early\n- Prior risk' }])
+    expect(counted[0]).toContain(JSON.stringify(template))
+    expect(parts.length).toBeGreaterThan(0)
+    expect(parts.join('')).not.toContain(JSON.stringify(template))
+    expect(parts.join('')).not.toContain(note)
+    expect(final).toHaveLength(1)
+    expect(final[0]).toContain('Prior risk')
+    expect(final[0]).toContain('Late deadline')
+    expect(final[0]).toContain(JSON.stringify(template))
+    expect(final[0].indexOf(note)).toBeGreaterThan(final[0].indexOf(JSON.stringify(template)))
+    expect(final[0]).toContain('This instruction takes precedence over the template and defaults above.')
+  })
+})
+
 describe('summary language preference', () => {
   it.each([
     { language: 'es', summaryLanguage: undefined, expected: 'Spanish' },

@@ -18,7 +18,7 @@ import { uploadedAudio } from './audioUpload'
 import { hookRendererErrors } from './rendererErrors'
 import { hookSearch } from './searchIpc'
 import { searchThread } from './searchThread'
-import { resolvePeople } from './people'
+import { attendeeHistory, removePerson, resolvePeople, savedPeople, savePerson } from './people'
 import { createFolderSuggestions } from './folderSuggestions'
 import { speakerColor } from '../shared/speakerColors'
 import { createNotificationPermission } from './notificationPermission'
@@ -38,6 +38,7 @@ import os from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isFake, modelsFolder, userDataDir } from './paths'
+import { backupLocalProfile } from './localProfile'
 import { ensureDesktopEntry } from './linuxDesktopEntry'
 import { linkInArgs, linkRoute, registersLinks } from './meetingLink'
 import { logToFile } from './log'
@@ -782,6 +783,14 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
 
 app.whenReady().then(() => {
   if (!primary) return
+  if (app.isPackaged && !isFake() && !process.env.YOGURT_USER_DATA && process.platform === 'darwin' && process.execPath.endsWith('/MacOS/Yogurt Local')) {
+    try { backupLocalProfile(userDataDir()) }
+    catch (error) {
+      dialog.showErrorBox('Yogurt Local', 'Could not back up your existing profile. Startup stopped before migration.\n' + String(error))
+      app.exit(1)
+      return
+    }
+  }
   // Apply the saved icon before startup work or any window can show the bundle icon.
   const iconSettings = loadSettings(join(userDataDir(), 'settings.json'))
   let appIcon = appIconOf(iconSettings.appIcon)
@@ -1403,6 +1412,28 @@ app.whenReady().then(() => {
   })
   // notes only for a meeting that exists: saving one for an unknown id would throw (its row must exist)
   const known = (id: unknown): id is string => isId(id) && !!store.meeting(id)
+  ipcMain.handle('templates:get', (_e, meetingId: unknown) => {
+    if (meetingId !== undefined && !known(meetingId)) throw new Error('Invalid meeting')
+    return store.summaryTemplates(meetingId)
+  })
+  ipcMain.handle('templates:choose', (_e, id: unknown, meetingId: unknown) => {
+    if (id !== '' && !isId(id)) throw new Error('Invalid template')
+    if (meetingId !== undefined && (!known(meetingId) || store.meeting(meetingId)?.trashedAt != null)) throw new Error('Invalid meeting')
+    store.chooseSummaryTemplate(id, meetingId)
+    return store.summaryTemplates(meetingId)
+  })
+  // Settings can open over a note. Refresh its picker without touching the note or scheduling a rewrite.
+  ipcMain.handle('templates:save', (_e, draft: unknown) => {
+    store.saveSummaryTemplate(draft)
+    win?.webContents.send('templates:changed')
+    return store.summaryTemplates()
+  })
+  ipcMain.handle('templates:remove', (_e, id: unknown) => {
+    if (!isId(id)) throw new Error('Invalid template')
+    store.deleteSummaryTemplate(id)
+    win?.webContents.send('templates:changed')
+    return store.summaryTemplates()
+  })
   ipcMain.handle('notes:get', (_e, id: unknown) => (isId(id) ? notes.view(id) : undefined))
   const saveEdit = (id: unknown, side: unknown, md: unknown, revision: unknown): NoteSaveResult => {
     if (!isId(id) || typeof md !== 'string' || !Number.isSafeInteger(revision) || Number(revision) < 1 || (side !== 'mine' && side !== 'enhanced')) return { revision: Number(revision) || 0, status: 'failed', retained: false }
@@ -1555,6 +1586,14 @@ app.whenReady().then(() => {
     void indexer.refresh()
     return true
   })
+  ipcMain.handle('directory:list', () => savedPeople(store.db))
+  ipcMain.handle('directory:save', (_e, id: unknown, person: unknown) => savePerson(store.db, id, person))
+  ipcMain.handle('directory:remove', (_e, id: unknown) => removePerson(store.db, id))
+  ipcMain.handle('directory:context', (_e, id: unknown) => ({
+    saved: savedPeople(store.db).map(({ name, email }) => ({ name, email })),
+    history: isId(id) ? attendeeHistory(store, id) : [],
+    ownEmails: store.ownEmails(), ownNames: [me(), macName()],
+  }))
   ipcMain.handle('meetings:change-attendee', (_e, id: unknown, action: unknown, person: unknown, index: unknown) => {
     if (!isId(id) || !changeAttendee(id, action, person, index)) return false
     notes.applyPeople(id)

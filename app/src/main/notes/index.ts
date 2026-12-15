@@ -21,7 +21,7 @@ const DRAFT_EVERY_MS = 50
  * the one model queue, streamed to the window as they are written, then saved. "Write again" goes the same way.
  */
 export function hookNotes(p: {
-  store: GistStore & Pick<Store, 'setNotes' | 'writtenWith' | 'setWrittenWith' | 'attendeeNoticeDismissed' | 'setDismissedAttendees' | 'segments' | 'updateMeeting' | 'unenhancedMeetings'>
+  store: GistStore & Pick<Store, 'summaryTemplate' | 'setNotes' | 'writtenWith' | 'setWrittenWith' | 'attendeeNoticeDismissed' | 'setDismissedAttendees' | 'segments' | 'updateMeeting' | 'unenhancedMeetings'>
   queue: Queue
   model: Pick<NotesModel, 'llm'> & Partial<Pick<NotesModel, 'needsLoad'>>
   /** Windows and Linux: say when the notes wait for the model to load (a Mac shows what it always did) */
@@ -131,7 +131,7 @@ export function hookNotes(p: {
    * quiet: written again for new people, out of sight. The notes on screen stay as they are until the new ones are done,
    * then change all at once (never if the person edited them meanwhile).
    */
-  const write = async (id: string, signal: AbortSignal, quiet = false, note?: string) => {
+  const write = async (id: string, signal: AbortSignal, quiet?: { stamp: string }, note?: string) => {
     const m = p.store.meeting(id)
     if (!m || m.state === 'recording' || resuming.has(id)) return
     const was = currentNotes(id)
@@ -141,7 +141,8 @@ export function hookNotes(p: {
     if (!segments.length && !mine.trim()) { if (!quiet) finish(m, 'empty'); return }
     // still "getting ready" while the model loads: "writing" comes with the first words (or a long meeting's first part)
     // the people the prompt is built with: a change while writing then still marks these notes as out of date
-    const used = { stamp: stamp(m.attendees) }
+    const used = quiet ?? { stamp: '' }
+    used.stamp = stamp(m.attendees)
     writingPeople.set(id, used)
     const language = m.language ?? p.language(id)
     let draft = '', last = 0, timer: NodeJS.Timeout | undefined
@@ -156,7 +157,8 @@ export function hookNotes(p: {
       // a generic title (or one made from earlier notes) gets one from these notes; theirs or the calendar's never
       const retitle = (x: Meeting) => x.titleSource === 'generic' || x.titleSource === 'auto'
       let askTitle: ((llm: Llm) => Promise<string>) | undefined
-      const md = await enhance({ signal, meeting: m, mine, segments, language, note, summaryLanguage: p.summaryLanguage?.(), me: p.me?.(), words: meetingWords(m, segments), ...(retitle(m) ? { titleLater: (ask) => { askTitle = ask } } : {}) }, llm, (t) => {
+      const template = p.store.summaryTemplate(id)?.instructions
+      const md = await enhance({ signal, meeting: m, mine, segments, language, note, template, summaryLanguage: p.summaryLanguage?.(), me: p.me?.(), words: meetingWords(m, segments), ...(retitle(m) ? { titleLater: (ask) => { askTitle = ask } } : {}) }, llm, (t) => {
         if (quiet || signal.aborted) return
         draft += t
         if (timer) return
@@ -164,6 +166,7 @@ export function hookNotes(p: {
         if (wait <= 0) flush(); else timer = setTimeout(flush, wait)
       }, (part, of) => { if (!signal.aborted && !quiet) set(id, 'writing', '', { part, of }) }, p.earlier?.(id))
       if (timer) clearTimeout(timer)
+      if (!md.trim()) throw new Error('The notes model returned an empty summary')
       if (quiet) {
         // stopped for a recording: the queue runs it again. Edited (or written again by hand) meanwhile: theirs stands
         const now = currentNotes(id)
@@ -245,7 +248,7 @@ export function hookNotes(p: {
     console.info('NOTES', `queued the notes of ${id}`)
     stopped.delete(id)
     set(id, 'waiting')
-    return p.queue.enqueue((signal) => write(id, signal, false, note), 'enhance', id).catch(() => {})
+    return p.queue.enqueue((signal) => write(id, signal, undefined, note), 'enhance', id).catch(() => {})
   }
 
   /** each meeting's notes after it stopped, until they are written */
@@ -336,8 +339,14 @@ export function hookNotes(p: {
         // edited meanwhile: the hint shows instead
         if (!due()) { if (titleDue()) queueTitle(id); p.send(view(id)); return }
         rewriting.add(id)
-        // people that changed while it was written get one more go
-        p.queue.enqueue((signal) => write(id, signal, true), 'enhance', id).catch(() => {}).finally(() => { rewriting.delete(id); notes.applyPeople(id, false) })
+        // A failed rewrite leaves writtenWith unchanged. Retry only for people the last attempt didn't cover.
+        const attempted = { stamp: '' }
+        p.queue.enqueue((signal) => write(id, signal, attempted), 'enhance', id).catch(() => {}).finally(() => {
+          rewriting.delete(id)
+          const current = changedMembership(id)
+          if (current && attempted.stamp && !sameAttendeeMembership(attempted.stamp, current)) notes.applyPeople(id, false)
+          else p.send(view(id))
+        })
       }, p.peopleRewriteMs ?? PEOPLE_REWRITE_MS))
       p.send(view(id))
     },

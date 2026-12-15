@@ -7,6 +7,7 @@ import { OpenShortcutSetting } from '../components/OpenShortcutSetting'
 import { Shortcuts } from '../components/Shortcuts'
 import { MeetingReminderSetting } from '../components/MeetingReminderSetting'
 import { ModelsSettings } from '../components/ModelsSettings'
+import { SummaryTemplates } from '../components/SummaryTemplates'
 import { settingsRoute, type SettingsDetail, type SettingsSection } from '../../../shared/routes'
 import { TRASH_DAYS } from '../../../shared/trash'
 import { detailFor, sectionFor, sections } from '../settingsSections'
@@ -25,6 +26,7 @@ import { keys, onMac, osWords } from '../keys'
 import { applyLanguage } from '../i18n'
 import { flushOpenNotes } from '../noteAutosave'
 import { Dictionary } from '../components/Dictionary'
+import { PeopleDirectory } from '../components/PeopleDirectory'
 import { SpokenSetting } from '../components/SpokenSetting'
 import { rememberedScroll, useScrollMemory } from '../useScrollMemory'
 import { MicMenu } from '../components/MicMenu'
@@ -227,6 +229,7 @@ export function Settings({ revision = 0, indexing = false, focus }: { revision?:
           </div>
         </>)}
         {detailPage('recording', 'summary-options', t('Summary options'), () => <>
+          <SummaryTemplates />
           <div className="settings-group">
             <div className="settings-row">
               <div className="settings-row-copy">
@@ -450,6 +453,7 @@ export function Settings({ revision = 0, indexing = false, focus }: { revision?:
           {permissions(['notifications'], t('System notifications'))}
         </>)}
         {page('dictionary', () => <Dictionary />)}
+        {page('people', () => <PeopleDirectory />)}
         {page('dictation', () => <DictationSettings />)}
         {page('connections', () => <>
           {permissions(['mic', 'systemAudio', 'accessibility'], '')}

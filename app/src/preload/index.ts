@@ -142,6 +142,17 @@ const api: YogurtApi = {
       return () => { ipcRenderer.removeListener('transcript:partial', on) }
     },
   },
+  templates: {
+    get: meetingId => ipcRenderer.invoke('templates:get', meetingId),
+    choose: (id, meetingId) => ipcRenderer.invoke('templates:choose', id, meetingId),
+    save: draft => ipcRenderer.invoke('templates:save', draft),
+    remove: id => ipcRenderer.invoke('templates:remove', id),
+    onChange: cb => {
+      const on = () => cb()
+      ipcRenderer.on('templates:changed', on)
+      return () => { ipcRenderer.off('templates:changed', on) }
+    },
+  },
   notes: {
     get: (id) => ipcRenderer.invoke('notes:get', id),
     setMine: (id, md, revision) => ipcRenderer.invoke('notes:set-mine', id, md, revision),
@@ -410,6 +421,12 @@ const api: YogurtApi = {
     setSummaryLanguage: (id) => ipcRenderer.invoke('settings:summary-language', id),
     onLanguage: (cb) => { const f = (_e: unknown, locale: string) => cb(locale); ipcRenderer.on('settings:language', f); return () => { ipcRenderer.off('settings:language', f) } },
     setSpoken: (v) => ipcRenderer.invoke('settings:spoken', v),
+  },
+  directory: {
+    list: () => ipcRenderer.invoke('directory:list'),
+    save: (id, person) => ipcRenderer.invoke('directory:save', id, person),
+    remove: id => ipcRenderer.invoke('directory:remove', id),
+    context: id => ipcRenderer.invoke('directory:context', id),
   },
   search: {
     query: (q, folder, people) => ipcRenderer.invoke('search:query', q, folder, people),

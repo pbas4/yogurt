@@ -1,5 +1,5 @@
-import type { CalEvent, Person } from './types'
-import { personEmail } from './people'
+import type { AttendeeContext, AttendeeSuggestion, CalEvent, Person } from './types'
+import { isRoom, personEmail } from './people'
 import { matchesEvent } from './calendarIdentity'
 import { parseSearchQuery, searchWords, type SearchOptions } from './searchQuery'
 
@@ -76,15 +76,61 @@ export function matchSearchPeople<P extends Person>(query: string, people: P[], 
   return { text, matches, suggestions }
 }
 
-/** This event's invitees lead, then recently met people, then other invitees that day. */
-export function attendeeSuggestions(query: string, known: Person[], attendees: Person[], me: string, events: CalEvent[] = [], eventId?: string | null): Person[] {
+/** Only explicit invitees and comparable meetings qualify before typing. */
+export function attendeeSuggestions(query: string, known: Person[], attendees: Person[], me: string, events: CalEvent[] = [], eventId?: string | null, context?: AttendeeContext): AttendeeSuggestion[] {
   const event = events.find(e => matchesEvent(e, eventId ?? null))
-  const people = [...(event?.attendees ?? []), ...known, ...events.filter(e => e !== event).flatMap(e => e.attendees)]
-  const namedEmails = new Set(people.filter(p => p.email?.trim()).map(p => nameKey(p.name)))
-  const excluded = [...attendees, { name: me, email: null }, ...people.filter(p => nameKey(p.name) === nameKey(me))]
-  const candidates = uniqueSearchPeople(people).filter(p => (p.email?.trim() || !namedEmails.has(nameKey(p.name))) && !excluded.some(a =>
-    a.email?.trim() && p.email?.trim() ? personEmail(a.email) === personEmail(p.email) : nameKey(a.name) === nameKey(p.name)))
-  const { matches, suggestions } = matchSearchPeople(query, candidates)
-  const keys = new Set([...matches, ...suggestions].filter(m => !removeSearchSpan(query, m)).map(m => searchPersonKey(m.person)))
-  return candidates.filter(p => keys.has(searchPersonKey(p))).slice(0, 5)
+  const saved = context?.saved ?? []
+  const invitees = event?.attendees ?? []
+  const text = nameKey(query)
+  const people: AttendeeSuggestion[] = text
+    ? [...invitees, ...saved, ...known, ...events.filter(e => e !== event).flatMap(e => e.attendees)]
+    : [...invitees.map(({ name, email }) => ({ name, email, reason: { source: 'invite' as const } })), ...(context?.history ?? [])]
+  const directory = new Map(saved.map(p => [searchPersonKey(p), p]))
+  const names = new Set([me, ...(context?.ownNames ?? [])].map(nameKey).filter(Boolean))
+  const own = new Set([...(context?.ownEmails ?? []), ...events.flatMap(e => e.ownEmail ? [e.ownEmail] : [])].map(personEmail))
+  // When we don't have an owner address, use their name and any aliases sharing that email.
+  if (!own.size) {
+    for (const p of text ? people : [...people, ...saved, ...known]) {
+      if (p.email && names.has(nameKey(p.name))) own.add(personEmail(p.email))
+    }
+  }
+  // A name-only invitation keeps its rank when exactly one address matches in the relevant history.
+  const namedEmails = new Map<string, string | null>()
+  for (const p of people) {
+    if (!p.email?.trim() || isRoom(p)) continue
+    const name = nameKey(p.name), email = personEmail(p.email)
+    const previous = namedEmails.get(name)
+    namedEmails.set(name, previous === undefined || previous === email ? email : null)
+  }
+  const eligible = people.map(p => {
+    if (p.email?.trim() || p.reason?.source !== 'invite') return p
+    const email = namedEmails.get(nameKey(p.name))
+    return email ? { ...p, email } : p
+  }).filter(p => {
+    if (isRoom(p)) return false
+    const email = personEmail(p.email ?? '')
+    const name = nameKey(p.name)
+    if (email ? own.has(email) : !name || namedEmails.has(name) || names.has(name)) return false
+    const label = nameKey(directory.get(searchPersonKey(p))?.name ?? p.name)
+    return !attendees.some(a => email && a.email?.trim() ? email === personEmail(a.email)
+      : nameKey(a.name) === name || nameKey(a.name) === label)
+  })
+  let keys: Set<string> | undefined
+  if (text) {
+    const { matches, suggestions } = matchSearchPeople(query, eligible)
+    keys = new Set([...matches, ...suggestions].filter(m => !removeSearchSpan(query, m)).map(m => searchPersonKey(m.person)))
+    for (const p of saved) {
+      if (nameKey(p.name).includes(text) || p.email?.toLowerCase().includes(text)) keys.add(searchPersonKey(p))
+    }
+  }
+  // Keep the first reason and ranking, even when a saved name supplies the display label.
+  const result = new Map<string, AttendeeSuggestion>()
+  for (const p of eligible) {
+    const key = searchPersonKey(p)
+    if (result.has(key) || (keys && !keys.has(key))) continue
+    const { name, email } = directory.get(key) ?? p
+    result.set(key, p.reason ? { name, email, reason: p.reason } : { name, email })
+    if (result.size === 5) break
+  }
+  return [...result.values()]
 }
