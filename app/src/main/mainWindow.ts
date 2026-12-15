@@ -9,6 +9,8 @@ export const closeAction = (os: string, trayShown: boolean): 'hide' | 'minimize'
 
 /** Closing keeps the renderer alive; only the completed save/quit path may destroy it. */
 export function keepMainWindow(window: BrowserWindow, d: { background: boolean; canClose(): boolean; activate(): void; closeTo?(): 'hide' | 'minimize'; glass?: boolean
+  /** Recheck a retained window against the displays connected at show time. */
+  fit?(): void
   /** a Mac: floats the window for a moment when brought forward, see show() */
   lift?: boolean
   /** left maximized: maximize() shows a hidden window at once, an empty pane before its first paint, so it waits for the first show */
@@ -24,6 +26,7 @@ export function keepMainWindow(window: BrowserWindow, d: { background: boolean; 
     if (!ready) return
     requested = false
     if (window.isMinimized()) window.restore()
+    d.fit?.()
     if (maximize) { maximize = false; window.maximize() }
     // macOS may refuse to switch apps (the pill is a non-activating panel, Safari stays active); the window then
     // landed behind Safari, out of sight. Floating it for the show puts it on top either way.
@@ -35,12 +38,21 @@ export function keepMainWindow(window: BrowserWindow, d: { background: boolean; 
     if (lift) window.setAlwaysOnTop(false)
     foreground = false
   }
-  window.once('ready-to-show', () => {
+  let fallback: NodeJS.Timeout | undefined
+  const readyToShow = () => {
+    clearTimeout(fallback)
+    if (ready || window.isDestroyed()) return
     ready = true
     // The theme-matched startup fill is no longer needed; restore the existing native glass.
     if (d.glass !== false) window.setBackgroundColor('#00000000')
     if (requested) show()
-  })
+  }
+  window.once('ready-to-show', readyToShow)
+  // Don't leave a fully loaded page hidden forever if the first paint goes missing during a display change.
+  if (d.lift && !d.background) {
+    window.webContents.once('did-finish-load', () => { if (!ready) fallback = setTimeout(readyToShow, 1500) })
+    window.once('closed', () => clearTimeout(fallback))
+  }
   window.on('close', (event) => {
     if (d.canClose()) return
     event.preventDefault()

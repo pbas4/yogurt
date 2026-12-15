@@ -6,6 +6,12 @@ The first time you open Yogurt Local with an existing library, it saves a privat
 
 To roll back the initial migration, quit both apps. Keep a copy of the newer profile to preserve changes. Restore the backed-up database, journals, preferences and meetings together before launching the original app. Do not mix journals from different snapshots. You can also use Yogurt’s regular meeting export to move newer meetings. The meeting export keeps attendees and summaries and omits the private directory, templates and template selections.
 
+## Window and Dock
+
+Yogurt Local defaults to **Menu bar and Dock**. While its window is active you can use the normal Mac application menus. Change **Settings → General → Show Yogurt in** to customize the icons for this build. The original Yogurt app keeps its own choice.
+
+The window keeps its size and position when they fit on a connected screen. If a display goes away, the window fits inside the remaining work area, centering on the primary display when its old position is entirely off-screen. A hidden or minimized window stays that way until you reopen it.
+
 ## Meeting tools
 
 - **Settings → People** saves names and optional email addresses. Search, edit or remove contacts here. Editing a contact leaves saved attendee lists intact.

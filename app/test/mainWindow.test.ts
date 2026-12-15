@@ -3,7 +3,7 @@ import type { BrowserWindow } from 'electron'
 import { expect, it, vi } from 'vitest'
 import { closeAction, keepMainWindow } from '../src/main/mainWindow'
 
-function fixture(background = false, more: { closeTo?(): 'hide' | 'minimize'; glass?: boolean; lift?: boolean; maximize?: boolean } = {}) {
+function fixture(background = false, more: { closeTo?(): 'hide' | 'minimize'; glass?: boolean; lift?: boolean; maximize?: boolean; fit?(): void } = {}) {
   let quitting = false
   const window = Object.assign(new EventEmitter(), {
     isDestroyed: vi.fn(() => false), isMinimized: vi.fn(() => false),
@@ -57,6 +57,40 @@ it('a window left maximized is maximized as it is first shown, not before its fi
   expect(window.maximize.mock.invocationCallOrder[0]).toBeLessThan(window.show.mock.invocationCallOrder[0])
   show()
   expect(window.maximize).toHaveBeenCalledOnce()
+})
+
+it('checks current screens before showing the window, including a minimized or hidden one', () => {
+  const fit = vi.fn()
+  const { window, show } = fixture(false, { fit })
+  show()
+  window.emit('ready-to-show')
+  window.emit('close', { preventDefault() {} })
+  show(true)
+  window.isMinimized.mockReturnValue(true)
+  show(true)
+  expect(fit).toHaveBeenCalledTimes(3)
+  expect(window.restore.mock.invocationCallOrder[0]).toBeLessThan(fit.mock.invocationCallOrder[2])
+  fit.mock.invocationCallOrder.forEach((order, i) => expect(order).toBeLessThan(window.show.mock.invocationCallOrder[i]))
+})
+
+it('a loaded Mac window still opens if the first paint signal never arrives, without showing twice or overriding close', () => {
+  vi.useFakeTimers()
+  try {
+    const { window, show } = fixture(false, { lift: true })
+    show(true)
+    window.webContents.emit('did-finish-load')
+    expect(window.show).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(2000)
+    expect(window.show).toHaveBeenCalledOnce()
+    window.emit('ready-to-show')
+    expect(window.show).toHaveBeenCalledOnce()
+    const closed = fixture(false, { lift: true })
+    closed.show()
+    closed.window.webContents.emit('did-finish-load')
+    closed.window.emit('close', { preventDefault() {} })
+    vi.advanceTimersByTime(2000)
+    expect(closed.window.show).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
 })
 
 it('allows a close only after the existing quit/save gate has finished', () => {

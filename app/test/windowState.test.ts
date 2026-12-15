@@ -26,6 +26,28 @@ describe('the main window opens where it was left', () => {
     expect(placeWindow({ x: 10, y: 30, width: 300, height: 200 }, [screen], defaults)).toMatchObject({ width: 720, height: 520 })
     expect(placeWindow({ x: 0, y: 25, width: 4000, height: 3000 }, [screen], defaults)).toMatchObject({ width: 1512, height: 920 })
   })
+  it('fits the whole window to the display it mostly occupies, even with a bigger monitor above it', () => {
+    const above = { x: 0, y: -1410, width: 2560, height: 1410 }
+    const laptop = { x: 0, y: 33, width: 1728, height: 1020 }
+    expect(placeWindow({ x: 144, y: -30, width: 1440, height: 1050 }, [laptop, above], defaults))
+      .toEqual({ x: 144, y: 33, width: 1440, height: 1020 })
+    expect(placeWindow({ x: 1430, y: 820, width: 1100, height: 760 }, [laptop, above], defaults))
+      .toEqual({ x: 628, y: 293, width: 1100, height: 760 })
+  })
+  it('keeps negative coordinates on a connected monitor and respects its Dock and menu bar', () => {
+    const left = { x: -1440, y: -1413, width: 1380, height: 2480 }
+    const saved = { x: -1400, y: -1200, width: 1200, height: 1800 }
+    expect(placeWindow(saved, [screen, left], defaults)).toEqual(saved)
+    expect(placeWindow({ ...saved, x: -1320, width: 1440 }, [screen, left], defaults))
+      .toEqual({ ...saved, x: -1440, width: 1380 })
+  })
+  it('fits a detached or new window to the primary work area, even below the usual minimum', () => {
+    const small = { x: 0, y: 30, width: 680, height: 480 }
+    const right = { x: 680, y: 30, width: 2560, height: 1410 }
+    expect(placeWindow(null, [small, right], defaults)).toEqual({ width: 680, height: 480 })
+    expect(placeWindow({ x: -2700, y: 25, width: 2400, height: 1350, maximized: true }, [small, right], defaults))
+      .toEqual({ width: 680, height: 480, maximized: true })
+  })
   it('saves and reads back; a broken or missing file reads as nothing', () => {
     const f = file()
     expect(loadWindowState(f)).toBeNull()

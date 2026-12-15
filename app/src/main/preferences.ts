@@ -25,6 +25,7 @@ export const onboardingShowing = (): boolean => firstRunShowing
 export function hookPreferences(d: { file: string; permissions: Permissions; ask: boolean; setLogin(on: boolean): void; setTrayVisible(on: boolean): void; setShowNextMeeting(on: boolean): void; setDockVisible(on: boolean): void; loginOn(saved: boolean | undefined): boolean; /** the Mac's full name */ macName(): string
   /** quit and open again, for a permission the Mac applies only then; false when it can't now (recording) */
   relaunch(): boolean
+  localMac?: boolean
   /** fake mode: a slow start, so tests see the launch screen */
   slowStartMs?: number
   detectionChanged?(on: boolean): void
@@ -96,7 +97,7 @@ export function hookPreferences(d: { file: string; permissions: Permissions; ask
   ipcMain.handle('permissions:open', (_e, k: unknown) => { if (isKind(k)) { notificationChoice(k); return d.permissions.openSettings(k) } })
   const read = () => {
     const s = loadSettings(d.file)
-    const visible = visibilityOf(s, os)
+    const visible = visibilityOf(s, os, d.localMac)
     // what the Mac says, so a change in System Settings shows here
     // locale: every window (main, card, widget) shows the interface language
     // language: the one picked ('' is the Mac's); locale: the one in use; systemLocale: the Mac's, for the picker
@@ -262,7 +263,7 @@ export function hookPreferences(d: { file: string; permissions: Permissions; ask
     // Show the kept entry points before saving or hiding either one.
     if (menuBar) d.setTrayVisible(true)
     if (dock) d.setDockVisible(true)
-    updateSettings(d.file, {
+    updateSettings(d.file, d.localMac ? { localAppVisibility: choice === 'both' ? undefined : choice } : {
       showInMenuBar: menuBar ? undefined : false, showInDock: dock ? undefined : false,
     })
     if (!menuBar) d.setTrayVisible(false)

@@ -17,6 +17,25 @@ const hook = (file: string, setDockVisible: (...args: any[]) => any, setTrayVisi
   return deps
 }
 
+it('Yogurt Local has its own Mac Dock and menu bar preference even with an existing menu-bar-only profile', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'yogurt-local-dock-')); dirs.push(dir)
+  const file = join(dir, 'settings.json')
+  const original = updateSettings(file, { showInDock: false, openAtLogin: true })
+  const dock = vi.fn(), tray = vi.fn()
+  const local = { ...hook(file, dock, tray), localMac: true }
+  expect(migrateVisibility(file, original, 'darwin', true)).toMatchObject({ showInDock: true, showInMenuBar: true })
+  expect(hookPreferences(local).read().appVisibility).toBe('both')
+  expect(loadSettings(file)).toEqual(original)
+  for (const choice of ['dock', 'menu-bar', 'none', 'both']) {
+    handlers.get('settings:visibility')!(null, choice)
+    expect(hookPreferences(local).read().appVisibility).toBe(choice)
+    expect(visibilityOf(loadSettings(file), 'darwin')).toMatchObject({ showInDock: false, showInMenuBar: true })
+  }
+  expect(dock).toHaveBeenLastCalledWith(true)
+  expect(tray).toHaveBeenLastCalledWith(true)
+  expect(loadSettings(file)).toEqual(original)
+})
+
 it('defaults to both and persists each choice as the existing two booleans', () => {
   const dir = mkdtempSync(join(tmpdir(), 'yogurt-dock-pref-')); dirs.push(dir)
   const file = join(dir, 'settings.json')

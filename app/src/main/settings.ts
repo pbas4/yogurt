@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isLocale } from '../shared/i18n'
 import { spokenOf, type Spoken } from '../shared/spoken'
-import { isRecordingIndicator, type RecordingIndicator, type TranscriptionTiming, type SummaryTiming } from '../shared/types'
+import { isRecordingIndicator, type AppVisibility, type RecordingIndicator, type TranscriptionTiming, type SummaryTiming } from '../shared/types'
 import type { MeetingReminders } from '../shared/preCall'
 
 /** theme: light or dark regardless of the system; follows the system when left out. language: the interface's, the computer's when left out */
@@ -51,6 +51,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   showRecordingPill?: boolean
   /** the Dock icon; on unless turned off */
   showInDock?: boolean
+  /** The local Mac build shares this profile but starts as a regular app even if the original hid its Dock icon. */
+  localAppVisibility?: AppVisibility
   /** The running Mac Dock icon; Dynamic follows the system appearance. */
   appIcon?: AppIcon
   /** Legacy notification registration fields; current access is read from macOS. */
@@ -146,15 +148,17 @@ export const autoUpdateOn = (s: Settings): boolean => s.autoUpdate !== false
 /** The Dock icon and the menu bar icon, as the person sees them. A Mac may hide both: opening Yogurt again (Spotlight,
  * Applications) brings its window back. */
 export type Visibility = { showInMenuBar: boolean; showInDock: boolean; recordingIndicator: RecordingIndicator }
-export function visibilityOf(s: Settings, os: string = process.platform): Visibility {
-  const showInMenuBar = s.showInMenuBar !== false
+export function visibilityOf(s: Settings, os: string = process.platform, localMac = false): Visibility {
+  const local = localMac && os === 'darwin'
+  const showInMenuBar = local ? s.localAppVisibility !== 'dock' && s.localAppVisibility !== 'none' : s.showInMenuBar !== false
+  const showInDock = local ? s.localAppVisibility !== 'menu-bar' && s.localAppVisibility !== 'none' : s.showInDock !== false
   const choice = isRecordingIndicator(s.recordingIndicator) ? s.recordingIndicator : s.showRecordingPill === false ? 'off' : 'pill'
-  return { showInMenuBar, showInDock: s.showInDock !== false, recordingIndicator: choice === 'notch' && os !== 'darwin' ? 'pill' : choice }
+  return { showInMenuBar, showInDock, recordingIndicator: choice === 'notch' && os !== 'darwin' ? 'pill' : choice }
 }
 
 /** Upgrade the old switch and repair a conflicting indicator in one atomic write. */
-export function migrateVisibility(file: string, s: Settings, os: string): Visibility {
-  const visible = visibilityOf(s, os)
+export function migrateVisibility(file: string, s: Settings, os: string, localMac = false): Visibility {
+  const visible = visibilityOf(s, os, localMac)
   if (s.showRecordingPill !== undefined || (s.recordingIndicator && s.recordingIndicator !== visible.recordingIndicator)) {
     updateSettings(file, { showRecordingPill: undefined, recordingIndicator: visible.recordingIndicator === 'pill' ? undefined : visible.recordingIndicator })
   }

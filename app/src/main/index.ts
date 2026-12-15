@@ -8,7 +8,7 @@ import { createPreCallLog } from './preCallLog'
 import { createPreCallPresence } from './preCallPresence'
 import { createModelStorage, modelsInUse } from './models'
 import { importPhoneRecording } from './companion/phoneImport'
-import { loadWindowState, placeWindow, saveWindowState } from './windowState'
+import { loadWindowState, mainWindowOptions, saveWindowState, watchWindowDisplay } from './windowState'
 import { trustSystemCertificates } from './systemCerts'
 import { createSavedTranscriptions } from './savedTranscription'
 import { transcriptionBusy } from '../shared/transcription'
@@ -225,14 +225,14 @@ function linuxWindowIcon(): string {
   return packed && existsSync(packed) ? packed : join(__dirname, '../../build/icons/256x256.png')
 }
 
-function createWindow() {
+function createWindow(foreground = false) {
   // the size and place it was left at (windowState.ts); test runs (fake mode) always start at the default, so one
   // test's resize never carries into the next
   const remember = !isFake()
   const stateFile = join(userDataDir(), 'window.json')
-  const place = placeWindow(remember ? loadWindowState(stateFile) : null, screen.getAllDisplays().map((d) => d.workArea), { width: 1100, height: 760, minWidth: 720, minHeight: 520 })
+  const { maximized, ...place } = mainWindowOptions(remember ? loadWindowState(stateFile) : null, screen)
   win = newWindow({
-    x: place.x, y: place.y, width: place.width, height: place.height, minWidth: 720, minHeight: 520,
+    ...place,
     title: 'Yogurt',
     // Linux takes the dock and Alt+Tab icon from the window itself when no installed .desktop file claims it
     // (an AppImage, or pnpm dev); without one the desktop shows a generic gear
@@ -243,7 +243,8 @@ function createWindow() {
     webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: false, ...(BACKGROUND ? { backgroundThrottling: false } : {}) },
   })
   presentMain = keepMainWindow(win, { background: BACKGROUND, canClose: () => allowQuit, activate: () => app.focus({ steal: true }),
-    closeTo: () => closeAction(process.platform, menuBar?.shown() ?? true), glass: process.platform === 'darwin', lift: process.platform === 'darwin', maximize: place.maximized })
+    fit: process.platform === 'darwin' && !BACKGROUND ? watchWindowDisplay(win, screen, powerMonitor) : undefined,
+    closeTo: () => closeAction(process.platform, menuBar?.shown() ?? true), glass: process.platform === 'darwin', lift: process.platform === 'darwin', maximize: maximized })
   // the launch's catch-up reads the whole library on this thread: it waits for the first screen to hand over (BOOT), or 10 s
   launched = new Promise((resolve) => { setTimeout(resolve, 10_000); win!.once('ready-to-show', () => setTimeout(resolve, BOOT.showAfterMs + BOOT.minShownMs)) })
   if (process.platform !== 'darwin') {
@@ -281,7 +282,7 @@ function createWindow() {
   win.on('closed', () => { win = undefined; visibilityChanged() })
   // a page still loading misses a go-to sent to it: tell it again once it is up
   win.webContents.on('did-finish-load', () => { if (route) win?.webContents.send('nav:go', route, resumeRequested) })
-  presentMain()
+  presentMain(foreground)
 }
 
 /** how every model file is fetched */
@@ -339,6 +340,7 @@ const speedFile = () => join(userDataDir(), 'speech-speed.json')
 
 /** What this computer can do (fake mode can pretend with YOGURT_FAKE_PLATFORM): Windows and Linux read their calendar from a calendar link */
 const platform = platformOf(process.platform, process.env)
+const localMac = app.isPackaged && process.platform === 'darwin' && process.execPath.endsWith('/MacOS/Yogurt Local')
 const caps = capabilities(platform)
 setCalendarSupported(caps.calendar)
 // the call apps yogurt-system names on this computer (fake mode's helper speaks in a Mac's ids)
@@ -592,7 +594,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
   }
   detectionChanged(detectsMeetings(preferences))
   if (!isFake() && process.platform === 'darwin' && meetingRemindersSetting(preferences) === 'before-calendar') void notificationPermission.status()
-  const visibility = visibilityOf(preferences, platform)
+  const visibility = visibilityOf(preferences, platform, localMac)
   recordingIndicator = visibility.recordingIndicator
   const widget = createWidget({
     recordingIndicator: () => recordingIndicator,
@@ -783,7 +785,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
 
 app.whenReady().then(() => {
   if (!primary) return
-  if (app.isPackaged && !isFake() && !process.env.YOGURT_USER_DATA && process.platform === 'darwin' && process.execPath.endsWith('/MacOS/Yogurt Local')) {
+  if (localMac && !isFake() && !process.env.YOGURT_USER_DATA) {
     try { backupLocalProfile(userDataDir()) }
     catch (error) {
       dialog.showErrorBox('Yogurt Local', 'Could not back up your existing profile. Startup stopped before migration.\n' + String(error))
@@ -819,7 +821,7 @@ app.whenReady().then(() => {
   if (askOnboarding) beginReminderOnboarding(join(userDataDir(), 'settings.json'))
   const settings = loadSettings(join(userDataDir(), 'settings.json'))
   // Repair conflicting saved choices before the first window or recording.
-  const visible = migrateVisibility(join(userDataDir(), 'settings.json'), settings, platform)
+  const visible = migrateVisibility(join(userDataDir(), 'settings.json'), settings, platform, localMac)
   setDockVisible(visible.showInDock)
   // the theme picked in Settings; the system's when none
   nativeTheme.themeSource = settings.theme ?? 'system'
@@ -858,6 +860,7 @@ app.whenReady().then(() => {
   // set once the voice model's download exists, further down
   let speakersApartChanged: (() => void) | undefined
   const preferences = hookPreferences({
+    localMac,
     speakersApartChanged: () => speakersApartChanged?.(),
     detectionChanged: on => detectionChanged(on),
     usedGranola,
@@ -1810,7 +1813,7 @@ app.whenReady().then(() => {
   }
   firstLink ??= linkInArgs(process.argv)
   if (firstLink) openLink(firstLink)
-  else if (quietStart!.window()) createWindow()
+  else if (quietStart!.window()) createWindow(localMac && started === 'user')
   startDetection(() => calendarLinks?.invalidate(), mics, settingsFile)
   void setup.start()
   // new versions from GitHub Releases, downloaded in the background and installed on quit
