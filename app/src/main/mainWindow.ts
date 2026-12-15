@@ -38,20 +38,28 @@ export function keepMainWindow(window: BrowserWindow, d: { background: boolean; 
     if (lift) window.setAlwaysOnTop(false)
     foreground = false
   }
-  let fallback: NodeJS.Timeout | undefined
-  const readyToShow = () => {
-    clearTimeout(fallback)
+  let fallback: NodeJS.Timeout | undefined, deadline: NodeJS.Timeout | undefined
+  let painted = false
+  const clearTimers = () => { clearTimeout(fallback); clearTimeout(deadline) }
+  const allowShow = () => {
+    clearTimeout(deadline)
     if (ready || window.isDestroyed()) return
     ready = true
-    // The theme-matched startup fill is no longer needed; restore the existing native glass.
-    if (d.glass !== false) window.setBackgroundColor('#00000000')
     if (requested) show()
   }
+  const readyToShow = () => {
+    clearTimers()
+    if (painted || window.isDestroyed()) return
+    painted = true
+    if (d.glass !== false) window.setBackgroundColor('#00000000')
+    allowShow()
+  }
   window.once('ready-to-show', readyToShow)
-  // Don't leave a fully loaded page hidden forever if the first paint goes missing during a display change.
   if (d.lift && !d.background) {
-    window.webContents.once('did-finish-load', () => { if (!ready) fallback = setTimeout(readyToShow, 1500) })
-    window.once('closed', () => clearTimeout(fallback))
+    // Don't wait forever for a load that never finishes. Keep the opaque startup fill until content arrives.
+    deadline = setTimeout(allowShow, 4000)
+    window.webContents.once('did-finish-load', () => { if (!painted) fallback = setTimeout(readyToShow, 1500) })
+    window.once('closed', clearTimers)
   }
   window.on('close', (event) => {
     if (d.canClose()) return

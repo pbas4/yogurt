@@ -1,4 +1,5 @@
 import { appIconOf, type AppIcon } from '../shared/appIcon'
+import { AUTO_TEMPLATE } from '../shared/summaryTemplates'
 import { isSpoken } from '../shared/spoken'
 import { createShareGuard, hiddenWhenSharing, newWindow } from './windows'
 import { watchDisplayNotch } from './displayNotch'
@@ -1428,7 +1429,7 @@ app.whenReady().then(() => {
     return store.summaryTemplates(meetingId)
   })
   ipcMain.handle('templates:choose', (_e, id: unknown, meetingId: unknown) => {
-    if (id !== '' && !isId(id)) throw new Error('Invalid template')
+    if (id !== '' && id !== AUTO_TEMPLATE && !isId(id)) throw new Error('Invalid template')
     if (meetingId !== undefined && (!known(meetingId) || store.meeting(meetingId)?.trashedAt != null)) throw new Error('Invalid meeting')
     store.chooseSummaryTemplate(id, meetingId)
     return store.summaryTemplates(meetingId)

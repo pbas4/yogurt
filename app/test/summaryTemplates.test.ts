@@ -53,7 +53,7 @@ describe('summary templates', () => {
       s.chooseSummaryTemplate(short.id)
       s.deleteSummaryTemplate(planning.id)
       expect(s.summaryTemplate(id)).toBeUndefined()
-      expect(s.summaryTemplates(id)).toEqual({ templates: [short], selectedId: '' })
+      expect(s.summaryTemplates(id)).toEqual({ templates: [short], selectedId: '', automatic: true })
       expect(s.summaryTemplates().selectedId).toBe(short.id)
       s.deleteSummaryTemplate(short.id)
       expect(s.summaryTemplates()).toEqual({ templates: [], selectedId: '' })
@@ -94,6 +94,75 @@ describe('summary templates', () => {
       expect(s.summaryTemplate(m.id)).toBeUndefined()
       expect(s.summaryTemplates(m.id)).toEqual({ templates: [], selectedId: '' })
       expect(s.summaryTemplates()).toEqual({ templates: [], selectedId: '' })
+    } finally { s.close() }
+  })
+})
+
+describe('automatic selection by meeting title', () => {
+  const names = ['Structured meeting summary', 'Daily stand-up', '1-on-1', 'FE Chapter',
+    'Technical refinement', 'Sprint retrospective', 'Leadership meeting']
+  function setup() {
+    const s = openStore(':memory:')
+    const templates = names.map(name => s.saveSummaryTemplate({ name, instructions: name }))
+    s.chooseSummaryTemplate(templates[0].id)
+    return { s, templates }
+  }
+
+  it('recognizes the six meeting types and avoids partial words and ambiguous titles', () => {
+    const { s } = setup()
+    try {
+      for (const [title, expected] of [
+        ['CRM Daily Stand‑Up', 1], ['Team daily', 1], ['Daily Scrum', 1], ['Standup', 1],
+        ['Pol / Sam 1:1', 2], ['One on one', 2], ['1-on-1 with Sam', 2], ['1x1', 2],
+        ['FE Chapter sync', 3], ['Front-end chapter', 3], ['Frontend Chapter', 3],
+        ['CRM – backlog refinement', 4], ['Technical Refinement', 4], ['Backlog grooming', 4],
+        ['FE Chapter retro', 5], ['Sprint 22 Retrospective', 5], ['Leadership sync', 6],
+        ['Leadership meeting', 6], ['Retrofitting UI', 0], ['11:15 review', 0], ['Weekly sync', 0],
+        ['Review 1/1/2027', 0], ['Preview 1.1', 0], ['Daily – CRM', 1], ['Standup and refinement', 0], ['Daily metrics review', 0], ['Leadership development', 0],
+      ] as const) {
+        const { id } = s.createMeeting({ ...meeting, title, eventId: 'event' })
+        expect(s.summaryTemplate(id)?.name, title).toBe(names[expected])
+      }
+    } finally { s.close() }
+  })
+
+  it('follows renames until stop, preserves the original fallback and lets the user pin or resume Auto', () => {
+    const { s, templates } = setup()
+    try {
+      const { id } = s.createMeeting({ ...meeting, title: '1:1' })
+      s.chooseSummaryTemplate(templates[6].id)
+      s.updateMeeting(id, { title: 'Other' })
+      expect(s.summaryTemplate(id)).toEqual(templates[0])
+      s.updateMeeting(id, { title: 'Retro', state: 'recording' })
+      expect(s.summaryTemplate(id)).toEqual(templates[5])
+      s.chooseSummaryTemplate(templates[5].id, id)
+      s.updateMeeting(id, { title: 'FE Chapter' })
+      expect(s.summaryTemplate(id)).toEqual(templates[5])
+      s.chooseSummaryTemplate('', id)
+      s.updateMeeting(id, { title: 'Refinement' })
+      expect(s.summaryTemplate(id)).toBeUndefined()
+      s.chooseSummaryTemplate('@auto', id)
+      expect(s.summaryTemplate(id)).toEqual(templates[4])
+      s.updateMeeting(id, { state: 'stopped' })
+      s.updateMeeting(id, { title: '1:1', titleSource: 'auto' })
+      expect(s.summaryTemplate(id)).toEqual(templates[4])
+      expect(() => s.chooseSummaryTemplate('@auto', id)).toThrow()
+    } finally { s.close() }
+  })
+
+  it('handles a missing specialist, no custom default and calendar linking during recording', () => {
+    const { s, templates } = setup()
+    try {
+      const retro = s.createMeeting({ ...meeting, title: 'Retro' })
+      s.deleteSummaryTemplate(templates[5].id)
+      expect(s.summaryTemplate(retro.id)).toEqual(templates[0])
+      expect(s.summaryTemplate(s.createMeeting({ ...meeting, title: 'Retro' }).id)).toEqual(templates[0])
+      s.chooseSummaryTemplate('')
+      const { id } = s.createMeeting({ ...meeting, state: 'recording' })
+      s.updateMeeting(id, { title: 'FE chapter', titleSource: 'calendar' })
+      expect(s.summaryTemplate(id)).toEqual(templates[3])
+      s.updateMeeting(id, { title: 'Other' })
+      expect(s.summaryTemplate(id)).toBeUndefined()
     } finally { s.close() }
   })
 })

@@ -91,3 +91,55 @@ test('a summary template follows a prepared note through recording, regeneration
     expect((await page.evaluate(id => window.yogurt.templates.get(id), id)).selectedId).toBe('')
   } finally { await app.close(); rmSync(profile, { recursive: true, force: true }) }
 })
+
+test('the picker follows title changes, can resume Auto, and honors the final override at stop', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'yogurt-title-'))
+  const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
+    ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: profile, YOGURT_FAKE_LLM_MS: '2',
+  } })
+  try {
+    const page = await app.firstWindow()
+    await expect(page.getByTestId('home')).toBeVisible()
+    const id = await page.evaluate(async () => {
+      const api = window.yogurt
+      const { templates } = await api.templates.save({ name: 'Structured meeting summary', instructions: 'Default outline.' })
+      await api.templates.choose(templates[0].id)
+      await api.templates.save({ name: 'FE Chapter', instructions: 'List chapter standards.' })
+      await api.templates.save({ name: '1-on-1', instructions: 'Focus on feedback.' })
+      const id = await api.meetings.createFolderNote()
+      api.nav.go('/note/' + id)
+      return id
+    })
+    const picker = page.getByTestId('note-summary-template')
+    const rename = async (title: string) => {
+      await page.getByTestId('note-title').getByRole('button').click()
+      await page.getByTestId('note-title-input').fill(title)
+      await page.getByTestId('note-title-input').press('Enter')
+      await expect(page.getByTestId('note-title')).toHaveText(title)
+    }
+    const choose = async (name: string) => {
+      await picker.click()
+      await page.getByRole('option', { name, exact: true }).click()
+    }
+    await expect(picker).toHaveText('Structured meeting summary')
+    await rename('FE chapter sync')
+    await expect(picker).toHaveText('FE Chapter')
+    await choose('Yogurt')
+    await rename('Sam 1:1')
+    await expect(picker).toHaveText('Yogurt')
+    await choose('Auto')
+    await expect(picker).toHaveText('1-on-1')
+    await page.getByTestId('note-start').click()
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    await choose('FE Chapter')
+    await expect(picker).toHaveText('FE Chapter')
+    await rename('Weekly 1:1')
+    await page.reload()
+    await expect(picker).toHaveText('FE Chapter')
+    await expect.poll(() => page.evaluate(id => window.yogurt.transcript.get(id), id), { timeout: 20_000 }).not.toHaveLength(0)
+    await page.getByTestId('note-stop').click()
+    await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+    const prompts = await app.evaluate(() => (globalThis as unknown as { __fake__: { prompts(): { notes: string[] } } }).__fake__.prompts().notes)
+    expect(prompts.find(p => p.includes('Write the notes for this meeting'))).toContain('List chapter standards.')
+  } finally { await app.close(); rmSync(profile, { recursive: true, force: true }) }
+})

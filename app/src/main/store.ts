@@ -11,7 +11,8 @@ import { attendeeMembership, companyDomain, isRoom, matchingOwnEmail, mergeNamed
 import type { MeetingSearch, SearchResult } from '../shared/types'
 import type { FolderSuggestionRecord } from '../shared/folderSuggestion'
 import { unusedPreparedNote } from '../shared/agendaNote'
-import { validTemplate, templateNameTaken, type SummaryTemplate, type TemplateChoices } from '../shared/summaryTemplates'
+import { titleTemplate } from './titleTemplate'
+import { AUTO_TEMPLATE, validTemplate, templateNameTaken, type SummaryTemplate, type TemplateChoices } from '../shared/summaryTemplates'
 import { speakerOrder } from '../shared/speakerColors'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -281,6 +282,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS meeting_templates (
         meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
         template_id TEXT NOT NULL REFERENCES summary_templates(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS automatic_templates (
+        meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+        fallback_id TEXT REFERENCES summary_templates(id) ON DELETE SET NULL);
 
       CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, content='segments', content_rowid='id');
       CREATE TRIGGER IF NOT EXISTS segments_ai AFTER INSERT ON segments BEGIN
@@ -484,8 +488,8 @@ export class Store {
       const titleSource = m.titleSource ?? sourceOf(m.title, m.eventId)
       this.db.prepare('INSERT INTO meetings (id, title, started_at, ended_at, event_id, app, attendees, state, language, title_source, duration_ms, event_started_at, event_ended_at, event_title, event_calendar_name, event_calendar_source, source, source_id, transcription_pending, transcription_deferred, own_email, keep_attendees, summary_manual, transcription_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, m.title, m.startedAt, m.endedAt, m.eventId, m.app, JSON.stringify(m.attendees), m.state, language, titleSource, m.durationMs ?? null, m.eventStartedAt ?? null, m.eventEndedAt ?? null, m.eventTitle ?? null, m.eventCalendarName ?? null, m.eventCalendarSource ?? null, m.source ?? null, m.sourceId ?? null, Number(!!m.transcriptionPending), Number(!!m.transcriptionDeferred), ownEmail, Number(!!m.keepAttendees), Number(!!m.summaryManual), m.transcriptionState ?? null, m.createdAt ?? Date.now())
-      // Pin the choice at creation, including for a prepared note. Later defaults affect new meetings only.
-      this.db.prepare('INSERT INTO meeting_templates (meeting_id, template_id) SELECT ?, id FROM summary_templates WHERE is_default = 1').run(id)
+      if (m.state === 'prepared' || m.state === 'recording') this.enableAutoTemplate(id, m.title)
+      else this.db.prepare('INSERT INTO meeting_templates (meeting_id, template_id) SELECT ?, id FROM summary_templates WHERE is_default = 1').run(id)
       rememberPeople(this.db, m.attendees)
       if (m.trashedAt != null) this.trashMeeting(id, m.trashedAt)
       if (m.folderId !== undefined) this.addToFolder(m.folderId, id)
@@ -511,7 +515,13 @@ export class Store {
       assignments.push('dismissed_attendees = CASE WHEN dismissed_attendees = ? THEN dismissed_attendees END')
       vals.push(attendeeMembership(patch.attendees))
     }
-    this.db.prepare(`UPDATE meetings SET ${assignments.join(', ')} WHERE id = ?`).run(...vals, id)
+    const update = () => this.db.prepare(`UPDATE meetings SET ${assignments.join(', ')} WHERE id = ?`).run(...vals, id)
+    if (patch.title === undefined && !patch.state) { update(); return }
+    this.writeAtomically(() => {
+      update()
+      if (patch.state === 'stopped' || patch.state === 'done') this.disableAutoTemplate(id)
+      else if (patch.title !== undefined && patch.titleSource !== 'auto') this.matchTemplate(id, patch.title)
+    })
   }
   /** Refresh every note still linked to this occurrence, including alternate calendar IDs. */
   rememberEvent(event: CalEvent): Meeting[] {
@@ -754,6 +764,29 @@ export class Store {
   }
 
   /** Templates are local preferences. Removing a template drops only its links, never a note. */
+  // Only new, unfinished meetings opt in. Older choices (including built-in) may have been manual.
+  private enableAutoTemplate(meetingId: string, title: string) {
+    this.db.prepare(`INSERT OR IGNORE INTO automatic_templates (meeting_id, fallback_id)
+      VALUES (?, (SELECT id FROM summary_templates WHERE is_default = 1))`).run(meetingId)
+    this.matchTemplate(meetingId, title)
+  }
+  private disableAutoTemplate(meetingId: string) {
+    this.db.prepare('DELETE FROM automatic_templates WHERE meeting_id = ?').run(meetingId)
+  }
+  private matchTemplate(meetingId: string, title: string) {
+    const auto = this.db.prepare('SELECT fallback_id FROM automatic_templates WHERE meeting_id = ?').get(meetingId)
+    if (!auto) return
+    const match = titleTemplate(title, this.summaryTemplates().templates)
+    this.setMeetingTemplate(meetingId, match?.id ?? String(auto.fallback_id ?? ''))
+  }
+  private setMeetingTemplate(meetingId: string, id: string) {
+    if (id) {
+      this.db.prepare(`INSERT INTO meeting_templates (meeting_id, template_id) VALUES (?, ?)
+        ON CONFLICT(meeting_id) DO UPDATE SET template_id = excluded.template_id`).run(meetingId, id)
+    } else {
+      this.db.prepare('DELETE FROM meeting_templates WHERE meeting_id = ?').run(meetingId)
+    }
+  }
   summaryTemplate(meetingId: string): SummaryTemplate | undefined {
     const row = this.db.prepare(`SELECT t.id, t.name, t.instructions FROM meeting_templates m
       JOIN summary_templates t ON t.id = m.template_id WHERE m.meeting_id = ?`).get(meetingId)
@@ -763,7 +796,8 @@ export class Store {
     const rows = this.db.prepare('SELECT * FROM summary_templates ORDER BY name COLLATE NOCASE').all()
     const templates = rows.flatMap(row => validTemplate(row) && row.id ? [{ id: row.id, name: row.name, instructions: row.instructions }] : [])
     const selected = meetingId === undefined ? rows.find(r => r.is_default)?.id : this.summaryTemplate(meetingId)?.id
-    return { templates, selectedId: templates.find(t => t.id === selected)?.id ?? '' }
+    const automatic = meetingId && templates.length && this.db.prepare('SELECT 1 FROM automatic_templates WHERE meeting_id = ?').get(meetingId)
+    return { templates, selectedId: templates.find(t => t.id === selected)?.id ?? '', ...(automatic ? { automatic: true } : {}) }
   }
   saveSummaryTemplate(draft: unknown): SummaryTemplate {
     if (!validTemplate(draft) || templateNameTaken(this.summaryTemplates().templates, draft)) throw new Error('Invalid summary template')
@@ -776,18 +810,26 @@ export class Store {
     return { id, name, instructions }
   }
   deleteSummaryTemplate(id: string) {
-    this.db.prepare('DELETE FROM summary_templates WHERE id = ?').run(id)
+    this.writeAtomically(() => {
+      // Restore the pinned default only for an automatic match. Manual selections still revert to Yogurt.
+      const affected = this.db.prepare(`SELECT a.meeting_id, a.fallback_id FROM automatic_templates a
+        JOIN meeting_templates m USING (meeting_id) WHERE m.template_id = ? AND a.fallback_id <> ?`).all(id, id)
+      this.db.prepare('DELETE FROM summary_templates WHERE id = ?').run(id)
+      for (const row of affected) this.setMeetingTemplate(String(row.meeting_id), String(row.fallback_id))
+    })
   }
   chooseSummaryTemplate(id: string, meetingId?: string) {
     this.writeAtomically(() => {
       if (meetingId === undefined) {
         this.db.prepare('UPDATE summary_templates SET is_default = 0 WHERE is_default = 1').run()
         if (id && !this.db.prepare('UPDATE summary_templates SET is_default = 1 WHERE id = ?').run(id).changes) throw new Error('Unknown summary template')
-      } else if (id) {
-        this.db.prepare(`INSERT INTO meeting_templates (meeting_id, template_id) VALUES (?, ?)
-          ON CONFLICT(meeting_id) DO UPDATE SET template_id = excluded.template_id`).run(meetingId, id)
+      } else if (id === AUTO_TEMPLATE) {
+        const meeting = this.meeting(meetingId)
+        if (!meeting || (meeting.state !== 'prepared' && meeting.state !== 'recording')) throw new Error('Meeting already ended')
+        this.enableAutoTemplate(meetingId, meeting.title)
       } else {
-        this.db.prepare('DELETE FROM meeting_templates WHERE meeting_id = ?').run(meetingId)
+        this.disableAutoTemplate(meetingId)
+        this.setMeetingTemplate(meetingId, id)
       }
     })
   }

@@ -149,3 +149,37 @@ it('a plain show, Windows and Linux never float the window', () => {
   other.window.emit('ready-to-show'); other.show(true)
   expect(other.window.setAlwaysOnTop).not.toHaveBeenCalled()
 })
+
+it('opens a requested Mac window even when neither startup event arrives, then restores glass on paint', () => {
+  vi.useFakeTimers()
+  try {
+    const { window, show, activate } = fixture(false, { lift: true, maximize: true })
+    show(true)
+    vi.advanceTimersByTime(4500)
+    expect(window.show).toHaveBeenCalledOnce()
+    expect(activate).toHaveBeenCalledOnce()
+    expect(window.maximize).toHaveBeenCalledOnce()
+    expect(window.setBackgroundColor).not.toHaveBeenCalled()
+    window.emit('ready-to-show')
+    expect(window.setBackgroundColor).toHaveBeenCalledOnce()
+    expect(window.show).toHaveBeenCalledOnce()
+    show(true)
+    expect(window.show).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
+it('a Mac startup timeout never reopens a closed window or interrupts a background launch', () => {
+  vi.useFakeTimers()
+  try {
+    const closed = fixture(false, { lift: true })
+    closed.show(true)
+    closed.window.emit('close', { preventDefault() {} })
+    const background = fixture(true, { lift: true })
+    background.show(true)
+    vi.advanceTimersByTime(6000)
+    expect(closed.window.show).not.toHaveBeenCalled()
+    expect(background.window.show).not.toHaveBeenCalled()
+    closed.show(true)
+    expect(closed.window.show).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})

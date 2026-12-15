@@ -179,7 +179,7 @@ describe('backup merge', () => {
 
   it('knows every table that holds a meeting\'s rows, and every table is one of them', () => {
     const s = fresh()
-    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'meeting_templates', 'notes', 'recording_speakers', 'segments', 'transcription_drafts'])
+    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['automatic_templates', 'chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'meeting_templates', 'notes', 'recording_speakers', 'segments', 'transcription_drafts'])
     // a new table that is not tied to a meeting would be left out of backups: decide what a backup does with it, then list it here
     const all = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%'").all() as Array<{ name: string }>).map((r) => r.name)
     expect(all.filter((t) => t !== 'meetings' && !meetingTables(s.db).some((m) => m.table === t)).sort()).toEqual(['companion_changes', 'companion_devices', 'companion_meta', 'conversation_turns', 'conversations', 'folders', 'meeting_shares', 'own_emails', 'people', 'saved_people', 'summary_templates'])
@@ -245,7 +245,7 @@ describe('backup file', { timeout: 60_000 }, () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'companion_%'").all() as Array<{ name: string }>).map((r) => r.name)
     expect(names).toEqual([])
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'meeting_shares'").all()).toEqual([])
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('meeting_templates','summary_templates','saved_people')").all()).toEqual([])
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('automatic_templates','meeting_templates','summary_templates','saved_people')").all()).toEqual([])
     expect(db.prepare('SELECT id FROM meetings').all().map((r) => r.id)).toEqual([m.id])
     db.close()
   })

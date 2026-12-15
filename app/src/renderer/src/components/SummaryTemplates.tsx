@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { t } from '../../../shared/i18n'
 import {
-  BUILTIN_TEMPLATE, TEMPLATE_INSTRUCTIONS_MAX, TEMPLATE_NAME_MAX, templateNameTaken, validTemplate,
+  AUTO_TEMPLATE, BUILTIN_TEMPLATE, TEMPLATE_INSTRUCTIONS_MAX, TEMPLATE_NAME_MAX, templateNameTaken, validTemplate,
   type TemplateChoices, type TemplateDraft,
 } from '../../../shared/summaryTemplates'
 import { SettingsLabel, SettingsSelect } from './SettingsKit'
 import { ReadError } from './InlineError'
 
 /** In Settings we edit the default. A note keeps its own selection while Settings is open over it. */
-function useTemplates(meetingId?: string) {
+function useTemplates(meetingId?: string, title?: string, active = false) {
   const [choices, setChoices] = useState<TemplateChoices>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
@@ -24,7 +24,7 @@ function useTemplates(meetingId?: string) {
     const off = meetingId ? window.yogurt.templates.onChange(read) : undefined
     void read()
     return () => { revision.current++; off?.() }
-  }, [meetingId])
+  }, [meetingId, title, active])
   const change = async (save: () => Promise<TemplateChoices>) => {
     if (busy) return false
     const request = ++revision.current
@@ -36,10 +36,13 @@ function useTemplates(meetingId?: string) {
     } catch { setError(true); return false }
     finally { setBusy(false) }
   }
+  const automatic = active && choices?.automatic
   const select = (id: string, disabled: boolean) => choices && (
-    <SettingsSelect id={id} data-testid={id} disabled={disabled || busy} value={choices.selectedId}
+    <SettingsSelect id={id} data-testid={id} disabled={disabled || busy}
+      value={automatic ? AUTO_TEMPLATE : choices.selectedId}
+      display={automatic ? <bdi className="break-all">{choices.templates.find(t => t.id === choices.selectedId)?.name ?? BUILTIN_TEMPLATE}</bdi> : undefined}
       onValueChange={value => { void change(() => window.yogurt.templates.choose(value, meetingId)) }}
-      items={[{ value: '', label: BUILTIN_TEMPLATE }, ...choices.templates.map(template => ({
+      items={[...(active ? [{ value: AUTO_TEMPLATE, label: t('Auto') }] : []), { value: '', label: BUILTIN_TEMPLATE }, ...choices.templates.map(template => ({
         value: template.id, label: <bdi className="break-all">{template.name}</bdi>,
       }))]} />
   )
@@ -49,12 +52,15 @@ function useTemplates(meetingId?: string) {
   return { choices, busy, change, select, warning }
 }
 
-export function NoteTemplate({ meetingId, disabled, hasSummary }: { meetingId: string; disabled: boolean; hasSummary: boolean }) {
-  const { choices, select, warning } = useTemplates(meetingId)
+export function NoteTemplate({ meetingId, title, active, disabled, hasSummary }: {
+  meetingId: string; title: string; active: boolean; disabled: boolean; hasSummary: boolean
+}) {
+  const { choices, select, warning } = useTemplates(meetingId, title, active)
   if (!choices?.templates.length) return warning
   return <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
     <span id="note-summary-template-label">{t('Summary template')}</span>
     {select('note-summary-template', disabled)}
+    {active && choices.automatic && <span className="text-[12px]">{t('Auto')}</span>}
     {hasSummary && <span className="text-[12px]">{t('Existing summaries stay unchanged.')}</span>}
     {warning}
   </div>

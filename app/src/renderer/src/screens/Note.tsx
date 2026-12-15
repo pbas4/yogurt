@@ -474,7 +474,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
             <div><dt>{t('People')}</dt><dd><People m={m} /></dd></div>
             <div><dt>{t('Folder')}</dt><dd><FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} /></dd></div>
           </dl>
-          {!trashed && <NoteTemplate key={id} meetingId={id} hasSummary={hasSummary} disabled={notes.status === 'waiting' || notes.status === 'writing'} />}
+          {!trashed && <NoteTemplate key={id} meetingId={id} title={m.title} active={m.state === 'prepared' || m.state === 'recording'} hasSummary={hasSummary} disabled={notes.status === 'waiting' || notes.status === 'writing'} />}
             {trashed && (
               <div data-testid="note-trashed" role="status" className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 text-[13px] leading-relaxed">
                 <Trash2 size={16} aria-hidden="true" className="shrink-0 text-muted" />
