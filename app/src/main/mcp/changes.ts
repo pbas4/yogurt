@@ -5,6 +5,7 @@ import { REWRITE_NOTE_MAX } from '../../shared/rewriteNote'
 import { NOTES_MAX } from '../notes'
 import { TITLE_MAX, PEOPLE_MAX } from '../meeting'
 import { meetingLink } from '../meetingLink'
+import { isPrivate, privateEvents } from '../privateMeetings'
 import { Refusal, day, list, oneOf, people, str, type Args } from './args'
 import type { Ctx, SaveOutcome, Tool } from './server'
 
@@ -70,6 +71,9 @@ const saved = (what: string, r: SaveOutcome) => {
 
 export function changeHandlers({ d, meetingOf, folderOf, summary, log }: Ctx): Record<string, (a: Args) => Promise<string>> {
   const s = d.store
+  const checkEvent = (id: string) => {
+    if (privateEvents(s.db)({ id })) throw new Refusal('That calendar event is unavailable.')
+  }
   const folderNamed = (a: Args) => { const f = folderOf(str(a, 'folder', { max: 200, required: true })); if (!f) throw new Refusal('folder is needed.'); return f }
   const name = (a: Args) => str(a, 'name', { max: 200, required: true })!.replace(/\s+/g, ' ')
   const folders = () => { d.app.changed('folders') }
@@ -77,7 +81,7 @@ export function changeHandlers({ d, meetingOf, folderOf, summary, log }: Ctx): R
   const recordingOf = (a: Args) => {
     const want = str(a, 'id', { max: 64 })
     const cur = d.app.recording()
-    if (!cur) throw new Refusal('Yogurt is not recording.')
+    if (!cur || isPrivate(s.db, cur.id)) throw new Refusal('Yogurt is not recording.')
     if (want && want !== cur.id) throw new Refusal(`That meeting is not the one recording. Yogurt is recording ${JSON.stringify(cur.title)} (${cur.id}).`)
     return cur
   }
@@ -140,8 +144,9 @@ export function changeHandlers({ d, meetingOf, folderOf, summary, log }: Ctx): R
     async link_calendar_event(a) {
       const m = meetingOf(a.id)
       const eventId = str(a, 'event_id', { max: 1024, required: true })!
+      checkEvent(eventId)
       if (!(await d.app.linkEvent(m.id, eventId, day(a, 'date')))) throw new Refusal('That event is not on the calendar that day. upcoming_meetings or calendar_day gives the event ids.')
-      return ok(summary(s.meeting(m.id)!))
+      return ok(summary(meetingOf(m.id)))
     },
     async unlink_calendar_event(a) {
       const m = meetingOf(a.id)
@@ -159,15 +164,16 @@ export function changeHandlers({ d, meetingOf, folderOf, summary, log }: Ctx): R
     async restore_meeting(a) {
       const want = str(a, 'id', { max: 64, required: true })!
       const m = s.meeting(want)
-      if (!m || m.trashedAt == null) throw new Refusal(`No meeting with id ${JSON.stringify(want)} in the Trash. list_trash gives the ids.`)
+      if (!m || m.private || m.trashedAt == null) throw new Refusal(`No meeting with id ${JSON.stringify(want)} in the Trash. list_trash gives the ids.`)
       d.app.restore(m.id)
       return ok(summary(s.meeting(m.id)!))
     },
     async prepare_meeting(a) {
       const eventId = str(a, 'event_id', { max: 1024, required: true })!
+      checkEvent(eventId)
       const id = await d.app.prepare(eventId, day(a, 'date'))
       if (!id) throw new Refusal('That event is not on the calendar. upcoming_meetings or calendar_day gives the event ids.')
-      const m = s.meeting(id)!
+      const m = meetingOf(id)
       return ok({ id: m.id, link: meetingLink(m.id), title: m.title, start: new Date(m.startedAt).toISOString(), attendees: m.attendees.map((p) => ({ name: p.name, email: p.email ?? null })), myNotes: s.notes(m.id).mine })
     },
     async set_my_notes(a) {
@@ -195,12 +201,14 @@ export function changeHandlers({ d, meetingOf, folderOf, summary, log }: Ctx): R
     async start_recording(a) {
       const title = str(a, 'title', { max: TITLE_MAX })
       const eventId = str(a, 'event_id', { max: 1024 })
+      if (eventId) checkEvent(eventId)
       const cur = d.app.recording()
+      if (cur && isPrivate(s.db, cur.id)) throw new Refusal("Yogurt couldn't start recording. Try again.")
       if (cur) throw new Refusal(`Yogurt is already recording ${JSON.stringify(cur.title)} (${cur.id}). Stop it first (stop_recording).`)
       const r = await d.app.startRecording({ ...(title ? { title } : {}), ...(eventId ? { eventId } : {}) })
       if ('error' in r) throw new Refusal(r.error === 'gone' ? 'That event is not coming up on the calendar any more. upcoming_meetings gives the events.' : "Yogurt couldn't start recording. Try again.")
       log(`start_recording made ${r.id}`)
-      return ok({ ...summary(s.meeting(r.id)!), recording: true })
+      return ok({ ...summary(meetingOf(r.id)), recording: true })
     },
     async pause_recording(a) {
       const m = recordingOf(a)

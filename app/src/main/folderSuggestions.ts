@@ -13,7 +13,7 @@ export function createFolderSuggestions(o: { store: Store; queue: Queue; model: 
   const fingerprint = () => createHash('sha256').update('v2' + JSON.stringify(store.folders().map(f => [f.id, f.name]).sort((a, b) => a[0].localeCompare(b[0])))).digest('hex')
   const eligible = (id: string, stamp: string) => {
     const m = store.meeting(id), previous = store.folderSuggestion(id)
-    return !!m && shouldSuggestFolder({ hasFolders: store.folders().length > 0, filed: store.foldersOf(id).length > 0,
+    return !!m && !m.private && shouldSuggestFolder({ hasFolders: store.folders().length > 0, filed: store.foldersOf(id).length > 0,
       trashed: m.trashedAt != null, recording: m.state === 'recording', summary: !!store.notes(id).enhanced,
       state: previous.state, attempted: previous.attempted, fingerprint: stamp })
   }

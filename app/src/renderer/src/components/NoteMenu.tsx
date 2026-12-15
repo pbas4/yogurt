@@ -2,7 +2,8 @@ import { ActionTooltip } from './ActionTooltip'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { usePopoverPresence } from '../motion'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { AudioLines, ChevronRight, Ellipsis, Folder as FolderIcon, Pencil, RotateCcw, Trash2 } from './Icons'
+import { AudioLines, Check, ChevronRight, Ellipsis, Folder as FolderIcon, Lock, Pencil, RotateCcw, Trash2 } from './Icons'
+import { Modal, ModalClose } from './Modal'
 import { RegenerateForm } from './RegenerateForm'
 import { t } from '../../../shared/i18n'
 import { summaryActivityLabel } from '../summaryPresentation'
@@ -20,8 +21,34 @@ export function summaryAction({ hasSummary, hasContent, recording, busy, downloa
   }
 }
 
+function PrivacyDialog({ id, value, close }: { id: string; value: boolean; close: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<'failed' | 'link-live'>()
+  const apply = async () => {
+    setBusy(true)
+    const result = await window.yogurt.meetings.setPrivate(id, value).catch(() => 'failed' as const)
+    if (result === 'saved') close()
+    else { setBusy(false); setError(result) }
+  }
+  const action = value ? 'Make private' : 'Remove privacy'
+  return <Modal testId="private-confirm" title={value ? 'Make this meeting private?' : 'Remove meeting privacy?'}
+    description={value
+      ? 'This meeting stays in your library. Search, Ask, connected apps, phone sync, sharing, exports and backups will skip it. Yogurt will try to stop any shared link. Existing copies and past answers remain.'
+      : 'Search, Ask, connected apps, phone sync, sharing, exports and backups can use this meeting again. Automatic exports may resume immediately.'}
+    busy={busy} onCancel={close}>
+    {error && <p role="alert" className="text-sm text-danger">{error === 'link-live'
+      ? 'The meeting is private, but the previous link may still work. Retry here or use Stop sharing on the note.'
+      : t("Yogurt couldn't make that change. Try again.")}</p>}
+    <div className="modal-actions">
+      <button data-testid="private-apply" disabled={busy} className="modal-button primary" onClick={() => void apply()}>{error ? t('Retry') : action}</button>
+      <ModalClose data-dialog-cancel disabled={busy} className="workspace-button">{error === 'link-live' ? t('Close') : t('Cancel')}</ModalClose>
+    </div>
+  </Modal>
+}
+
 /** The note's actions share one menu and one anchor for folders and generation. */
-export function NoteMenu({ recordingActions, transcription, recording, savePending, onRename, onDelete, folders, trashed, generation, hasSummary, edited, rewriteOpen, setRewriteOpen, onWriteAgain }: {
+export function NoteMenu({ meetingId, privateMeeting, recordingActions, transcription, recording, savePending, onRename, onDelete, folders, trashed, generation, hasSummary, edited, rewriteOpen, setRewriteOpen, onWriteAgain }: {
+  meetingId?: string; privateMeeting?: boolean
   recordingActions?: RecordingMenuActions
   transcription?: {reason?:string;run:()=>void}
   recording: boolean; savePending?: boolean; onRename: () => void; onDelete: () => void; folders?: (close: () => void) => ReactNode
@@ -33,6 +60,7 @@ export function NoteMenu({ recordingActions, transcription, recording, savePendi
   const [open, setOpen] = useState<false | 'pointer' | 'keyboard'>(false)
   const presence = usePopoverPresence(rewriteOpen && generation ? 'rewrite' : open)
   const [inFolders, setInFolders] = useState(false)
+  const [privacy, setPrivacy] = useState<boolean>()
   const root = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -62,6 +90,9 @@ export function NoteMenu({ recordingActions, transcription, recording, savePendi
   const row = 'workspace-menu-row'
   return (
     <div ref={root} className="relative">
+      {meetingId && privacy !== undefined && <PrivacyDialog id={meetingId} value={privacy} close={() => {
+        setPrivacy(undefined); button.current?.focus({ preventScroll: true })
+      }} />}
       <ActionTooltip><button ref={button} data-testid="note-menu-button" aria-haspopup={rewriteOpen ? "dialog" : "menu"} aria-expanded={!!open || rewriteOpen} aria-label={t('More')}
         onClick={(e) => { if (rewriteOpen) close(); else setOpen((o) => o ? false : e.detail > 0 ? 'pointer' : 'keyboard') }} className="ghost-btn workspace-icon"><Ellipsis size={17} aria-hidden="true" /></button></ActionTooltip>
       {presence.value === 'rewrite' ? (
@@ -100,6 +131,11 @@ export function NoteMenu({ recordingActions, transcription, recording, savePendi
               <Tooltip.Popup role="tooltip" className="rounded-md border border-line bg-float px-2 py-1 text-xs whitespace-nowrap text-ink shadow-[var(--shadow)]">{generation.reason}</Tooltip.Popup>
             </Tooltip.Positioner></Tooltip.Portal>
           </Tooltip.Root>}
+          {meetingId && !trashed && <button role="menuitemcheckbox" aria-checked={!!privateMeeting} aria-haspopup="dialog"
+            data-testid="note-private" onClick={() => run(() => setPrivacy(!privateMeeting))} className={row}>
+            <Lock size={15} aria-hidden="true" className="text-muted" /><span className="flex-1">Private meeting</span>
+            {privateMeeting && <Check size={14} aria-hidden="true" />}
+          </button>}
           <button role="menuitem" data-testid="note-delete" disabled={recording || savePending} title={recording ? t('Stop the recording first') : savePending ? t('Finish saving first') : undefined} aria-description={recording ? t('Stop the recording first') : savePending ? t('Finish saving first') : undefined} onClick={() => run(() => { button.current?.focus(); onDelete() })} className={`${row} text-danger`}>
             <Trash2 size={15} aria-hidden="true" />
             <span>{trashed ? t('Delete forever') : t('Move to Trash')}</span>

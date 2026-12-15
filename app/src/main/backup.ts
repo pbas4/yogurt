@@ -12,6 +12,8 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isId } from './ipcArgs'
 import { pack, unpack } from './zip'
+import { privateConversation } from './privateMeetings'
+import { read } from './assistant/config'
 
 /**
  * A backup is one zip: manifest.json, a snapshot of yogurt.db and meetings/<id>/ with each meeting's recordings.
@@ -79,7 +81,9 @@ function plans(into: DatabaseSync, from: DatabaseSync, list: Array<{ table: stri
     const ownNumber = pks.length === 1 && pks[0].type.toUpperCase() === 'INTEGER' ? pks[0].name : undefined
     const have = new Set(columns(from, table).map((c) => c.name))
     const cols = mine.map((c) => c.name).filter((c) => have.has(c) && c !== ownNumber)
-    return { table, cols, read: from.prepare(`SELECT ${cols.map(q).join(', ')} FROM ${q(table)} WHERE ${q(column)} = ?`),
+    // History sorts by insertion order. Renumber its rows oldest first even when SQLite chooses a descending index.
+    const order = table === 'summary_versions' && have.has('id') ? ' ORDER BY id' : ''
+    return { table, cols, read: from.prepare(`SELECT ${cols.map(q).join(', ')} FROM ${q(table)} WHERE ${q(column)} = ?${order}`),
       write: into.prepare(`INSERT INTO ${q(table)} (${cols.map(q).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`) }
   })
 }
@@ -99,7 +103,7 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
   // a backup from when voices had letters (Speaker A, B): those lines come in as Them, as this database's own did
   const lettered = tables(from).has('speakers')
   // A meeting archive must never enable another profile's model instructions.
-  const plan = plans(into, from, [{ table: 'meetings', column: 'id' }, ...meetingTables(into).filter(t => t.table !== 'meeting_templates' && t.table !== 'automatic_templates')])
+  const plan = plans(into, from, [{ table: 'meetings', column: 'id' }, ...meetingTables(into).filter(t => !t.table.startsWith('assistant_') && t.table !== 'meeting_templates' && t.table !== 'automatic_templates')])
   const carried = plans(into, from, carriedTables(into))
   const chatTables = carried.filter((p) => p.table !== 'folders'), folderTable = carried.filter((p) => p.table === 'folders')
   into.exec('BEGIN')
@@ -148,6 +152,24 @@ const scratch = (name: string) => name.endsWith('.f32') || name.endsWith('.part'
 // Cleanup cannot undo a committed export/import or replace the original failure.
 const cleanup = (dir: string) => rm(dir, { recursive: true, force: true }).catch((e) => console.warn('backup cleanup failed', dir, e))
 
+/** Scrub the snapshot only. Ask chats and aliases are shared tables, not children of a single meeting. */
+function omitPrivateMeetings(db: DatabaseSync, privateDeletions: number) {
+  if (!privateDeletions && !db.prepare('SELECT 1 FROM private_meetings LIMIT 1').get()) return
+  db.exec(`
+    DELETE FROM conversations WHERE ${privateConversation};
+    DELETE FROM meetings WHERE id IN (SELECT meeting_id FROM private_meetings);
+    -- FTS5 retains deleted tokens until its internal segments merge. Rebuild only from retained content.
+    INSERT INTO notes_fts(notes_fts) VALUES ('rebuild');
+    INSERT INTO segments_fts(segments_fts) VALUES ('delete-all');
+    INSERT INTO segments_fts(rowid, text) SELECT id, text FROM segments WHERE hidden = 0;
+    CREATE TEMP TABLE overrides AS SELECT email,display_name FROM people WHERE display_name IS NOT NULL;
+    DELETE FROM people;
+    DELETE FROM own_emails WHERE email NOT IN (SELECT own_email FROM meetings WHERE own_email IS NOT NULL);
+  `)
+  backfillPeople(db)
+  db.exec('UPDATE people SET display_name = (SELECT display_name FROM overrides WHERE email = people.email)')
+}
+
 /** Everything to one zip: a snapshot of the database (safe while Yogurt runs), each meeting's recordings, and a manifest */
 export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; out: string; appVersion: string; now?: number; showRecordingPill?: boolean; recordingIndicator?: RecordingIndicator }): Promise<{ meetings: number }> {
   const work = await mkdtemp(join(tmpdir(), 'yogurt-export-'))
@@ -163,8 +185,12 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
     snap.exec('DROP TABLE IF EXISTS companion_changes; DROP TABLE IF EXISTS companion_devices; DROP TABLE IF EXISTS companion_meta')
     // Share credentials belong to this computer's keychain, never to an exported backup.
     snap.exec('DROP TABLE IF EXISTS meeting_shares')
+    for (const r of snap.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'invalidate_*'").all()) snap.exec('DROP TRIGGER '+q(String(r.name)))
+    snap.exec('DROP TABLE IF EXISTS assistant_tracked; DROP TABLE IF EXISTS assistant_cache; DROP TABLE IF EXISTS assistant_profiles; DROP TABLE IF EXISTS assistant_config')
     // Keep the private directory and template preferences local. Attendee lists and summaries travel with each meeting.
     snap.exec('DROP TABLE IF EXISTS automatic_templates; DROP TABLE IF EXISTS meeting_templates; DROP TABLE IF EXISTS summary_templates; DROP TABLE IF EXISTS saved_people')
+    const privateDeletions = read(o.db, 'privateDeletions', 0)
+    omitPrivateMeetings(snap, privateDeletions)
     if (columns(snap, 'meetings').some((c) => c.name === 'trashed_at')) snap.prepare('DELETE FROM meetings WHERE trashed_at IS NOT NULL').run()
     // and VACUUM so none of it is left in the file's free pages
     snap.exec('VACUUM')
@@ -188,6 +214,9 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
     staging = await mkdtemp(join(dirname(o.out), '.yogurt-backup-'))
     const archive = join(staging, 'backup.zip')
     await pack(work, archive)
+    // Privacy may have changed while copying a lengthy recording. Keep the prior archive intact.
+    const privateIds = new Set(o.db.prepare('SELECT meeting_id FROM private_meetings').all().map(row => row.meeting_id))
+    if (read(o.db, 'privateDeletions', 0) !== privateDeletions || ids.some(id => privateIds.has(id))) throw new Error('Meeting privacy changed during backup')
     await rename(archive, o.out)
     return { meetings: ids.length }
   } finally {

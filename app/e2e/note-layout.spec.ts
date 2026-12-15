@@ -144,10 +144,12 @@ test('My notes and Summary tabs switch versions; summary actions regenerate', as
     await page.getByTestId('note-menu-button').click()
     await page.getByTestId('note-write-again').click()
     await page.getByTestId('note-write-again-confirm').click()
-    // The previous summary stays dimmed while reading, then the replacement writes in.
+    // The previous summary stays saved throughout generation and comparison.
     await expect(page.getByTestId('note-notes-tab')).toHaveAttribute('data-version', 'enhanced')
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'writing', { timeout: 30_000 })
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+    await expect(page.getByTestId('summary-preview')).toBeVisible()
+    await page.keyboard.press('Escape')
     expect((await notesOf(page, id)).edited).toBe(false)
   } finally { await app.close() }
 })
@@ -249,6 +251,7 @@ test('edited summaries can dismiss an attendee change until membership changes a
     await expect(banner).toBeVisible()
     await banner.getByRole('button', { name: 'Regenerate summary' }).click()
     await page.getByTestId('note-write-again-confirm').click()
+    await page.getByTestId('summary-version-apply').click({ timeout: 30_000 })
     await expect(editor).toContainText('With Maya Chen.', { timeout: 30_000 })
     await expect(banner).toHaveCount(0)
   } finally { await app.close() }

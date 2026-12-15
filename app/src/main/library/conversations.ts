@@ -135,7 +135,8 @@ export function hookConversations(p: Deps) {
       if (!previous) while (all.at(-1)?.status === 'failed' && !all.at(-1)?.answer) p.library.deleteTurn(all.pop()!.id)
     } else while (all.at(-1)?.status === 'failed') all.pop()
     // only full answers follow on: a stopped one may be cut mid-sentence
-    const done = (previous ? all.slice(0, all.indexOf(previous)) : all).filter((t) => t.status === 'done' && t.answer)
+    const done = p.library.hasPrivateContext(cid) ? [] :
+      (previous ? all.slice(0, all.indexOf(previous)) : all).filter((t) => t.status === 'done' && t.answer)
     const history = done.map((t) => ({ question: t.question, answer: t.answer }))
     let turn: ConversationTurn = { id: previous?.id ?? p.library.addTurn(cid, question, now(), p.waitsForModel()), question, answer: '', status: 'waiting', askBeta: beta, sources: [], scope: previous?.scope ?? p.library.describe(chips) }
     if (previous) all[all.indexOf(previous)] = turn
@@ -248,7 +249,7 @@ export function hookConversations(p: Deps) {
         turn.step = undefined
         if (!(ac.signal.aborted && previous?.answer)) settleActivity()
         const cited = new Set(citedIn(turn.answer))
-        p.library.setTurn(turn.id, turn.answer, turn.status === 'stopped', turn.sources.filter((s) => cited.has(s.n)), turn.steps, turn.askBeta)
+        p.library.setTurn(turn.id, turn.answer, turn.status === 'stopped', turn.sources.filter((s) => cited.has(s.n)), turn.steps, turn.askBeta, turn.sources)
       } catch (e) {
         console.error('answering a question across meetings failed', e)
         if (!beta) { turn.status = 'failed'; p.library.deleteTurn(turn.id) }
@@ -341,6 +342,7 @@ export function hookConversations(p: Deps) {
         await done
         const turn = turns(cid).at(-1)
         if (!turn || turn.status === 'failed') throw new Error('The answer failed')
+        if (p.library.hasPrivateContext(cid)) throw new Error('Meeting privacy changed')
         const cited = new Set(citedIn(turn.answer))
         return { answer: turn.answer, sources: turn.sources.filter((s) => cited.has(s.n)), ...(turn.status === 'stopped' ? { stopped: true as const } : {}) }
       } finally { api.remove(cid) }

@@ -58,6 +58,7 @@ export async function feedRecording(p: {
 export async function* helperDecode(binary: string, file: string): AsyncGenerator<Float32Array> {
   const child = spawn(binary, ['decode', file], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   let err = ''
+  child.once('error', error => { err = error.message })
   child.stderr.on('data', (d: Buffer) => { err = (err + d.toString()).slice(-500) })
   const closed = new Promise<number | null>((r) => child.on('close', (code) => r(code)))
   let rest: Buffer = Buffer.alloc(0)
@@ -72,7 +73,7 @@ export async function* helperDecode(binary: string, file: string): AsyncGenerato
     }
     const code = await closed
     finished = true
-    if (code !== 0) throw new Error(`decoding ${file} failed (${code}): ${err.trim()}`)
+    if (code !== 0 || rest.length) throw new Error(`decoding ${file} failed (${code}): ${err.trim()}`)
   } finally { if (!finished) child.kill() }
 }
 

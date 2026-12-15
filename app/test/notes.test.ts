@@ -935,3 +935,83 @@ describe('notes replaced from another app (MCP)', () => {
     expect(s.notes.replace('nope', 'mine', 'x')).toBe('failed')
   })
 })
+
+describe('summary review', () => {
+  it('previews regeneration, then archives the user edits on acceptance and permits undoing a restore', async () => {
+    const { m: { id }, notes, store, sent } = setup({ reply: '## Decision\n- Ship tomorrow.' })
+    store.setNotes(id, { enhanced: 'Original' })
+    notes.setEnhanced(id, 'Change')
+    notes.setEnhanced(id, 'My edit')
+    await notes.writeAgain(id, 'Make it concise', true, true)
+    expect(store.notes(id)).toMatchObject({ enhanced: 'My edit', edited: true })
+    const versions = store.summaryVersions(id)
+    expect(versions).toHaveLength(2)
+    const [preview, first] = versions
+    expect(preview.preview).toBe(true)
+    expect(sent.at(-1)).toMatchObject({ previewId: preview.id, enhanced: 'My edit', status: 'done' })
+    expect(store.summaryVersion(id, first.id)?.text).toBe('Original')
+    expect(store.summaryVersion('another-id', preview.id)).toBeUndefined()
+    expect(notes.applySummaryVersion(id, preview.id, 'stale')).toBe(false)
+    expect(notes.applySummaryVersion(id, preview.id, 'My edit')).toBe(true)
+    const generated = store.notes(id).enhanced!
+    expect(generated).toContain('Ship tomorrow')
+    expect(sent.at(-1)?.replaced).toEqual({ side: 'enhanced', from: 'My edit' })
+    const savedEdit = store.summaryVersions(id)[0]
+    expect(notes.applySummaryVersion(id, savedEdit.id, generated)).toBe(true)
+    expect(store.notes(id)).toMatchObject({ enhanced: 'My edit', edited: true, mine: '- ship tuesday' })
+    expect(store.summaryVersion(id, store.summaryVersions(id)[0].id)?.text).toBe(generated)
+    store.deleteMeeting(id)
+    expect(store.summaryVersions(id)).toEqual([])
+  })
+
+  it('keeps only successful versions, handles duplicates and blocks stale, trashed and busy restores', async () => {
+    const { m: { id }, notes, store } = setup({ reply: '' })
+    store.setNotes(id, { enhanced: 'Keep' })
+    store.setNotes(id, { enhanced: 'Keep' })
+    await notes.writeAgain(id, '', true, true)
+    expect(store.summaryVersions(id)).toEqual([])
+    for (let n = 0; n < 28; n++) store.setNotes(id, { enhanced: String(n), edited: false })
+    expect(store.summaryVersions(id)).toHaveLength(20)
+    const first = store.summaryVersions(id)[0]
+    store.updateMeeting(id, { state: 'recording' })
+    expect(notes.applySummaryVersion(id, first.id, '27')).toBe(false)
+    store.updateMeeting(id, { state: 'done' })
+    store.trashMeeting(id)
+    expect(notes.applySummaryVersion(id, first.id, '27')).toBe(false)
+    expect(store.notes(id).enhanced).toBe('27')
+  })
+})
+
+it('retains the current summary, attendee baseline and preview after a failed restore', async () => {
+  const { m: { id }, notes, store } = setup()
+  store.setNotes(id, { enhanced: 'Current', edited: true })
+  store.setWrittenWith(id, 'current people')
+  const preview = store.saveSummaryVersion(id, 'Alternative', false, 'new people', true)
+  store.db.exec("CREATE TRIGGER reject_restore BEFORE UPDATE ON notes BEGIN SELECT RAISE(FAIL, 'test write failure'); END")
+  expect(() => notes.applySummaryVersion(id, preview, 'Current')).toThrow()
+  expect(store.summaryVersions(id)).toHaveLength(1)
+  expect(store.summaryVersion(id, preview)?.text).toBe('Alternative')
+  expect(store.notes(id).enhanced).toBe('Current')
+  expect(store.writtenWith(id)).toBe('current people')
+  store.db.exec('DROP TRIGGER reject_restore')
+  expect(notes.applySummaryVersion(id, preview, 'Current')).toBe(true)
+  expect(store.writtenWith(id)).toBe('new people')
+  expect(notes.applySummaryVersion(id, store.summaryVersions(id)[0].id, 'Alternative')).toBe(true)
+  expect(store.writtenWith(id)).toBe('current people')
+})
+
+it('preserves the one-off instruction and preview when an attempted recording resume fails', async () => {
+  let recording = true
+  const { m: { id }, notes, store, prompts, sent } = setup({ recording: () => recording, smallMac: true })
+  store.setNotes(id, { enhanced: 'Edited earlier', edited: true })
+  const waiting = notes.writeAgain(id, 'Use Dutch.', true, true)
+  const held = notes.suspendForResume(id)
+  await held.settled
+  await waiting
+  recording = false
+  held.release(true)
+  await until(() => expect(notes.view(id).status).toBe('done'))
+  expect(prompts[0]).toContain('Use Dutch.')
+  expect(store.notes(id).enhanced).toBe('Edited earlier')
+  expect(sent.at(-1)?.previewId).toBeDefined()
+})

@@ -72,7 +72,9 @@ test('keyboard regeneration focuses the optional note, respects Search, and rest
     await expect(page.getByTestId('note-write-again-confirm')).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(dialog).toHaveCount(0)
-    await expect(trigger).toBeFocused()
+    await expect(page.getByTestId('summary-preview')).toContainText('Launch plan')
+    await expect(editor).toHaveText(exact)
+    await page.getByTestId('summary-version-apply').press('Enter')
     await expect(editor).toContainText('Launch plan')
   } finally { await app.close() }
 })

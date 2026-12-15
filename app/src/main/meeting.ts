@@ -18,7 +18,7 @@ const pendingStops = new Map<string, Meeting>()
 
 export type RecordingStart = Meeting & { resume?: { part: number; startMs: number; startedAt: number; capturedMs: number } }
 type Hook = (m: RecordingStart) => void
-let clock: { startedAt: number; before: number; pausedAt: number | null; pausedMs: number; measured: boolean } | null = null
+let clock: { startedAt: number; before: number; audioOffset?: number; pausedAt: number | null; pausedMs: number; measured: boolean } | null = null
 const starts: Hook[] = [], stops: Hook[] = [], savedStops: Hook[] = [], changes: Hook[] = [], binds: Hook[] = []
 const on = (list: Hook[]) => (fn: Hook) => { list.push(fn); return () => { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1) } }
 /** called after a meeting starts (capture hooks in here) */
@@ -152,9 +152,16 @@ export function resumeMeeting(id: string, append: { part: number; startMs: numbe
   const m = { ...previous, ...patch }
   store.updateMeeting(id, patch)
   active = m
-  clock = { startedAt: now, before: capturedMs, pausedAt: null, pausedMs: 0, measured: true }
+  clock = { startedAt: now, before: capturedMs, audioOffset: append.startMs, pausedAt: null, pausedMs: 0, measured: true }
   run(starts, { ...m, resume: { ...append, startedAt: now, capturedMs } }); run(changes, m)
   return m
+}
+
+/** The recording clock owns bookmark positions. Never accept a timestamp from a window. */
+export function bookmarkRecording(id: string) {
+  if (!store || active?.id !== id || !clock || clock.pausedAt !== null) return
+  const ms = Math.max(0, Math.round(clock.audioOffset ?? 0) + Date.now() - clock.startedAt - clock.pausedMs)
+  return store.addBookmark(id, ms)
 }
 
 /** Called only after the active helper accepted the pause/resume command. */

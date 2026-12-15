@@ -7,6 +7,7 @@ import { toMarkdownFile } from '../shared/exportNotes'
 import { keepFrontMatter, meetingProperties, noteWithProperties, yogurtIdOf } from '../shared/frontMatter'
 import { t } from '../shared/i18n'
 import type { Meeting, Notes, Segment, Store } from './store'
+import { isPrivate, publicMeeting } from './privateMeetings'
 export { keepFrontMatter } from '../shared/frontMatter'
 
 /**
@@ -170,11 +171,14 @@ export function createAutoExporter(d: {
   }
 
   /** a whole file or none: a syncing app never sees half of one */
-  async function whole(file: string, put: (tmp: string) => Promise<void>) {
+  async function whole(id: string, file: string, put: (tmp: string) => Promise<void>) {
     const tmp = join(dirname(file), `.${randomUUID()}.yogurt-tmp`)
     try {
+      if (isPrivate(d.store.db, id)) return false
       await put(tmp)
+      if (isPrivate(d.store.db, id)) { await rm(tmp, { force: true }); return false }
       await rename(tmp, file)
+      return true
     } catch (e) { await rm(tmp, { force: true }).catch(() => {}); throw e }
   }
 
@@ -197,6 +201,7 @@ export function createAutoExporter(d: {
       }
       const name = audioName(noteName, track, source), file = join(dir, name)
       let there = await size(file)
+      if (isPrivate(d.store.db, id)) break
       let ours = had === name
       // a new title: the copy moves with its note
       if (had && !ours && there === undefined) {
@@ -205,7 +210,7 @@ export function createAutoExporter(d: {
       }
       if (there !== bytes) {
         if (there !== undefined && !ours) continue
-        await whole(file, (tmp) => copyFile(source, tmp, constants.COPYFILE_FICLONE))
+        if (!await whole(id, file, (tmp) => copyFile(source, tmp, constants.COPYFILE_FICLONE))) break
       }
       out[track] = name
     }
@@ -215,7 +220,7 @@ export function createAutoExporter(d: {
   /** false: not ready yet (or gone); throws when the folder can't be written */
   async function write(folder: string, id: string): Promise<boolean> {
     const m = d.store.meeting(id)
-    if (!m || m.trashedAt != null || m.state === 'prepared') return false
+    if (!m || m.private || m.trashedAt != null || m.state === 'prepared') { waiting.delete(id); return false }
     if (m.state === 'recording' || d.busy(id)) { waiting.add(id); return false }
     waiting.delete(id)
     if (!(await stat(folder)).isDirectory()) throw new Error('not a folder')
@@ -231,6 +236,7 @@ export function createAutoExporter(d: {
     if (basename(name) !== name) throw new Error('bad name')
     const file = join(folder, name)
     const audio = await copyAudio(folder, id, name, was?.audio)
+    if (isPrivate(d.store.db, id)) return false
     // the file of ours that is about to be replaced, so the properties the person added to it survive
     const before = was && owner(folder, was.name) === id ? readFileSync(join(folder, was.name), 'utf8') : ''
     const folders = d.store.foldersOf(id)
@@ -241,7 +247,7 @@ export function createAutoExporter(d: {
     // a new title: move the old file, so links and sync history follow it
     if (was && was.name !== name && owner(folder, was.name) === id) await rename(join(folder, was.name), file).catch(() => {})
     const kept = before ? keepFrontMatter(before, text) : text
-    await whole(file, (tmp) => writeFile(tmp, kept, 'utf8'))
+    if (!await whole(id, file, (tmp) => writeFile(tmp, kept, 'utf8'))) return false
     index.files[id] = { name, stem, hash, audio, folders: folders.map((f) => f.id) }
     save()
     return true
@@ -310,7 +316,7 @@ export function createAutoExporter(d: {
       const folder = d.folder()
       if (!folder) return { saved: 0, failed: false }
       forFolder(folder)
-      const ids = d.store.db.prepare("SELECT id FROM meetings WHERE trashed_at IS NULL AND state != 'prepared' ORDER BY started_at, rowid").all().map((r) => String(r.id))
+      const ids = d.store.db.prepare(`SELECT id FROM meetings WHERE trashed_at IS NULL AND state != 'prepared' AND ${publicMeeting('id')} ORDER BY started_at, rowid`).all().map((r) => String(r.id))
       return run(folder, ids, progress)
     }),
     status: (): AutoExportStatus => ({ failed }),

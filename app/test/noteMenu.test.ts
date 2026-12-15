@@ -9,6 +9,16 @@ vi.mock('../src/renderer/src/components/PopupLayer', () => ({ PopupLayer: ({ chi
 afterEach(() => setLanguage('en'))
 const available = { hasSummary: true, hasContent: false, recording: false, busy: false, downloading: false, trashed: false }
 
+it.each([false, true])('exposes private status in the note menu (private=%s)', privateMeeting => {
+  const html = renderToStaticMarkup(createElement(NoteMenu, {
+    meetingId: 'm', privateMeeting, recording: false, generation: undefined, hasSummary: false, edited: false,
+    rewriteOpen: false, setRewriteOpen() {}, onWriteAgain() {}, onRename() {}, onDelete() {},
+  }))
+  const item = html.match(/<button[^>]*data-testid="note-private"[^>]*>/)?.[0]
+  expect(item).toContain('role="menuitemcheckbox"')
+  expect(item).toContain(`aria-checked="${privateMeeting}"`)
+})
+
 it.each([
   { trashed: false, label: 'Move to Trash' },
   { trashed: true, label: 'Delete forever' },

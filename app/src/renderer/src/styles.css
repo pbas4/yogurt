@@ -648,6 +648,9 @@ html.widget, html.dictation, .widget-pill[data-illustration] { --pill:#232326;--
 .app-modal { position:fixed;top:50%;left:50%;translate:-50% -50%;z-index:101;width:min(340px,calc(100vw - 40px));max-height:calc(100vh - 40px);padding:0;overflow:auto;border:1px solid var(--line);border-radius:16px;background:var(--float);color:var(--ink);box-shadow:var(--shadow);text-align:start;outline:none; }
 /* Keep the outgoing dialog from passing clicks to controls behind it. */
 .app-modal-backdrop { pointer-events:auto!important;position:fixed;inset:0;z-index:100;background:var(--scrim); }
+.app-modal.summary-history { width:min(940px,calc(100vw - 40px)); }
+.app-modal.summary-history mark { background:color-mix(in srgb,var(--accent) 15%,transparent);color:inherit; }
+.app-modal.meeting-bookmarks { width:min(510px,calc(100vw - 40px)); }
 .dialog-motion { display:flex;flex-direction:column;transform-origin:center;transition:opacity var(--dur-surface) var(--ease-out),transform var(--dur-surface) var(--ease-soft); }
 .dialog-motion[data-starting-style] { opacity:0;transform:scale(.97); }
 @starting-style { .dialog-motion { opacity:0;transform:scale(.97); } }

@@ -49,6 +49,24 @@ beforeEach(() => {
 afterEach(() => { store.close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllTimers(); vi.useRealTimers() })
 
 describe('encrypted sharing', () => {
+  it('prevents new or updated shares of a private note but allows revoking an existing link', async () => {
+    store.setPrivate(meetingId, true)
+    expect(await service.create(meetingId, opts)).toMatchObject({ problem: 'unavailable', available: false })
+    expect(fetcher).not.toHaveBeenCalled()
+    store.setPrivate(meetingId, false)
+    await service.create(meetingId, opts)
+    store.setPrivate(meetingId, true)
+    store.setNotes(meetingId, { enhanced: 'Confidential' })
+    expect((await service.copy(meetingId)).url).toBeUndefined()
+    expect(await service.update(meetingId, { transcript: true })).toMatchObject({ available: false })
+    await advance(5000)
+    await advance(5000)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(copy).toHaveBeenCalledTimes(1)
+    await service.end(meetingId)
+    expect(fetcher.mock.calls.at(-1)?.[1]?.method).toBe('DELETE')
+    expect(service.live(meetingId)).toBe(false)
+  })
   it('creates and copies a link, sends only ciphertext to the fixed API, and reopens locally', async () => {
     const result = await service.create(meetingId, opts), parsed = parseLink(result.url!)!
     expect(await open<SharedSummary>(parsed.key, 'summary', body().summary)).toMatchObject({ v: 1, title: 'Project review', summary: '## Plan\n\nA fictional summary.', people: ['Demo Person'], durationMs: 1000 })

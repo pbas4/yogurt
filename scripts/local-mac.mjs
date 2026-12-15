@@ -69,11 +69,14 @@ if (import.meta.main) {
   pnpm('install', '--frozen-lockfile')
   node('--test', 'scripts/check-upstream.test.mjs', 'scripts/local-mac.test.mjs')
   pnpm('-r', 'typecheck')
-  pnpm('-C', 'app', 'test', 'test/peopleDirectory.test.ts', 'test/summaryTemplates.test.ts', 'test/enhance.test.ts',
+  pnpm('-C', 'app', 'test', 'test/assistant.test.ts', 'test/assistantExports.test.ts', 'test/mcpAccess.test.ts',
+    'test/privateMeetings.test.ts', 'test/meetingEdits.test.ts', 'test/bookmarks.test.ts', 'test/summaryComparison.test.ts',
+    'test/widgetModel.test.ts', 'test/peopleDirectory.test.ts', 'test/summaryTemplates.test.ts', 'test/enhance.test.ts',
     'test/notes.test.ts', 'test/backup.test.ts', 'test/updates.test.ts', 'test/localProfile.test.ts', 'test/i18n-tables.test.ts',
     'test/windowState.test.ts', 'test/windowDisplay.test.ts', 'test/mainWindow.test.ts', 'test/dockPreference.test.ts', 'test/dock.test.ts', 'test/appMenu.test.ts')
   pnpm('-C', 'app', 'build')
-  pnpm('-C', 'app', 'exec', 'playwright', 'test', 'e2e/peopleDirectory.spec.ts', 'e2e/summaryTemplates.spec.ts', '--workers=1')
+  pnpm('-C', 'app', 'exec', 'playwright', 'test', 'e2e/peopleDirectory.spec.ts', 'e2e/summaryTemplates.spec.ts',
+    'e2e/assistant.spec.ts', 'e2e/meetingReview.spec.ts', 'e2e/meetingEdits.spec.ts', 'e2e/privateMeetings.spec.ts', 'e2e/mcp.spec.ts', '--workers=1')
   pnpm('-C', 'app', 'exec', 'electron-builder', '--mac', '--dir', '--arm64', '--config', 'electron-builder.local.cjs', '--publish', 'never')
   verify(source)
   pnpm('-C', 'app', 'exec', 'electron', 'scripts/engine-smoke.cjs', join(source, 'Contents/Resources/app.asar'))

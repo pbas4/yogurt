@@ -48,6 +48,17 @@ function fill(s: Store, title: string, word: string) {
 }
 
 describe('backup merge', () => {
+  it('keeps meeting bookmarks and the order of previous summaries when row numbers change', () => {
+    const from = fresh(), into = fresh()
+    const existing = fill(into, 'Existing', 'here'), m = fill(from, 'From backup', 'previous')
+    into.setNotes(existing.id, { enhanced: 'Updated' })
+    from.setNotes(m.id, { enhanced: 'Second' })
+    from.setNotes(m.id, { enhanced: 'Current' })
+    from.addBookmark(m.id, 1234)
+    mergeBackup(into.db, from.db)
+    expect(into.bookmarks(m.id)[0].ms).toBe(1234)
+    expect(into.summaryVersions(m.id).map(v => into.summaryVersion(m.id, v.id)?.text)).toEqual(['Second', '## previous\n- done'])
+  })
   it('imports summaries without activating templates from another profile', () => {
     const from = fresh(), into = fresh()
     const template = from.saveSummaryTemplate({ name: 'Report', instructions: 'List the issues.' })
@@ -179,10 +190,10 @@ describe('backup merge', () => {
 
   it('knows every table that holds a meeting\'s rows, and every table is one of them', () => {
     const s = fresh()
-    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['automatic_templates', 'chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'meeting_templates', 'notes', 'recording_speakers', 'segments', 'transcription_drafts'])
+    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['assistant_cache','assistant_tracked','automatic_templates', 'chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'meeting_bookmarks', 'meeting_templates', 'notes', 'private_meetings', 'recording_speakers', 'segments', 'summary_versions', 'transcription_drafts'])
     // a new table that is not tied to a meeting would be left out of backups: decide what a backup does with it, then list it here
     const all = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%'").all() as Array<{ name: string }>).map((r) => r.name)
-    expect(all.filter((t) => t !== 'meetings' && !meetingTables(s.db).some((m) => m.table === t)).sort()).toEqual(['companion_changes', 'companion_devices', 'companion_meta', 'conversation_turns', 'conversations', 'folders', 'meeting_shares', 'own_emails', 'people', 'saved_people', 'summary_templates'])
+    expect(all.filter((t) => t !== 'meetings' && !meetingTables(s.db).some((m) => m.table === t)).sort()).toEqual(['assistant_config','assistant_profiles','companion_changes', 'companion_devices', 'companion_meta', 'conversation_turns', 'conversations', 'folders', 'meeting_shares', 'own_emails', 'people', 'saved_people', 'summary_templates'])
     // The companion's tables are this Mac's own (its paired phone, what that phone has fetched): never carried.
     // Own addresses merge by email, like the people records. The remaining tables are carried on their own: a conversation and every turn of it, and folders (test/folders.test.ts)
     expect(carriedTables(s.db)).toEqual([{ table: 'conversations', column: 'id' }, { table: 'conversation_turns', column: 'conversation_id' }, { table: 'folders', column: 'id' }])

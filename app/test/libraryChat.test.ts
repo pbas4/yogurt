@@ -51,6 +51,37 @@ async function rig(o: { llm?: Partial<Llm>; queue?: ReturnType<typeof createQueu
 }
 
 describe('conversations across meetings', () => {
+  it('does not feed a past answer into follow-up prompts once its sources are private', async () => {
+    const t = await rig()
+    const { id, done } = t.chats.ask(null, 'How much did it cost?')
+    await done
+    expect(t.prompts[0]).toContain('Twenty dollars')
+    t.store.setPrivate(t.meeting.id, true)
+    await t.chats.ask(id, 'And now?').done
+    expect(t.prompts[1]).not.toMatch(/twenty dollars|Tarun Shah|Pricing call/i)
+    expect(t.chats.view(id)?.turns[0].answer).toContain('twenty dollars')
+  })
+
+  it('withholds an uncited external answer if its source was made private during generation', async () => {
+    const t = await rig({ llm: { chat: async () => {
+      t.store.setPrivate(t.meeting.id, true)
+      return 'Twenty dollars'
+    } } })
+    await expect(t.chats.askOnce('What is the price?', [])).rejects.toThrow('Meeting privacy changed')
+  })
+  it('remembers uncited inputs for privacy even after the answer is reloaded', async () => {
+    const t = await rig({ llm: { chat: async () => 'Twenty dollars' } })
+    const { id, done } = t.chats.ask(null, 'How much did it cost?')
+    await done
+    expect(t.library.turns(id)[0].sources).toEqual([])
+    t.store.setPrivate(t.meeting.id, true)
+    const prompts: string[] = []
+    const model = { llm: async () => ({ ...await t.deps.model.llm(), chat: async (prompt: string) => {
+      prompts.push(prompt); return 'Unknown'
+    } }) }
+    await hookConversations({ ...t.deps, model }).ask(id, 'And now?').done
+    expect(prompts[0]).not.toMatch(/twenty dollars/i)
+  })
   it('keeps a question about a deferred recording as a draft until its transcript is ready', async () => {
     const t = await rig()
     const id = t.library.current([{ kind: 'meeting', id: t.meeting.id }])

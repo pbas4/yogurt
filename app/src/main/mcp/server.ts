@@ -1,3 +1,4 @@
+import { policy, denied } from './access'
 import { AUDIO_SPEAKER } from '../../shared/audioUpload'
 import { isMine, micVoice } from '../../shared/micVoice'
 import { spokenLanguageName, type Spoken } from '../../shared/spoken'
@@ -10,6 +11,7 @@ import { Refusal, str, list, oneOf, day, type Args } from './args'
 import { changeTools, changeHandlers } from './changes'
 import { importTools, importHandlers } from './importMeeting'
 import { meetingLink } from '../meetingLink'
+import { isPrivate, privateEvents } from '../privateMeetings'
 
 /**
  * Yogurt as an MCP server, so an AI app on this Mac (Claude, Cursor, …) can use the person's meetings: JSON-RPC
@@ -71,7 +73,7 @@ export type McpDeps = {
   /** main.log, which goes in public issues: ids and outcomes only, never names or words */
   log?: (line: string) => void
 }
-export type Mcp = { handle(msg: unknown): Promise<object | null> }
+export type Mcp = { handle(msg: unknown, client?: string): Promise<object | null> }
 export type Tool = { name: string; description: string; inputSchema: object; annotations: object }
 
 /** newest first: the app asked for one of these, it gets that one; otherwise the newest */
@@ -149,7 +151,7 @@ export function createMcp(d: McpDeps): Mcp {
   const folderOf = (v: unknown) => {
     const want = text(v)
     if (!want) return undefined
-    const all = d.store.folders()
+    const all = d.store.folders({ searchable: true })
     const f = all.find((x) => x.id === want) ?? all.find((x) => x.name.toLowerCase() === want.toLowerCase())
     if (!f) throw new Refusal(`No folder ${JSON.stringify(want)}. The folders are: ${all.map((x) => x.name).join(', ') || 'none yet'}.`)
     return f
@@ -171,8 +173,8 @@ export function createMcp(d: McpDeps): Mcp {
   const meetingOf = (v: unknown) => {
     const m = typeof v === 'string' ? d.store.meeting(v) : undefined
     // a meeting in the Trash is gone as far as AI apps can tell
-    if (!m || m.trashedAt != null) throw new Refusal(`No meeting with id ${JSON.stringify(v ?? null)}. list_meetings or search gives the ids.`)
-    return m
+    if (!m || m.private || m.trashedAt != null) throw new Refusal(`No meeting with id ${JSON.stringify(v ?? null)}. list_meetings or search gives the ids.`)
+    return policy(d).check(m.id)
   }
   /** the folder Yogurt suggests for a meeting not filed yet, as the note's header offers it */
   const suggestedFolder = (m: Meeting) => {
@@ -187,7 +189,8 @@ export function createMcp(d: McpDeps): Mcp {
       return r.status === 'unsupported' ? 'Yogurt has no calendar on this computer. The person can add a calendar link in Yogurt: Settings, Calendars.'
         : `Yogurt can't read the calendar (${r.status === 'error' ? 'reading it failed' : 'it has no access'}). The person can connect it in Yogurt: Settings, Calendars.`
     }
-    return JSON.stringify(r.events.map((e) => {
+    const hidden = privateEvents(d.store.db)
+    return JSON.stringify(r.events.filter(e => !hidden(e)).map((e) => {
       const note = [e.id, ...(e.aliases ?? [])].map((id) => d.store.meetingForEvent(id)).find((m) => m && m.trashedAt == null)
       return { event_id: e.id, title: e.title, start: iso(e.start), end: iso(e.end), calendar: e.calendar?.name ?? null, meeting_link: e.url?.trim() || null,
         attendees: e.attendees.map((a) => ({ name: a.name, email: a.email ?? null })), meeting_id: note?.id ?? null }
@@ -198,7 +201,7 @@ export function createMcp(d: McpDeps): Mcp {
 
   const tools: Record<string, (a: Args) => Promise<string>> = {
     async list_folders() {
-      return JSON.stringify(d.store.folders().map((f) => ({ id: f.id, name: f.name, meetings: f.count })), null, 2)
+      return JSON.stringify(d.store.folders({ searchable: true }).map((f) => ({ id: f.id, name: f.name, meetings: f.count })), null, 2)
     },
     async list_meetings(a) {
       const limit = limitOf(a.limit)
@@ -206,12 +209,12 @@ export function createMcp(d: McpDeps): Mcp {
       const f = folderOf(a.folder)
       const p = personOf(a.person)
       const before = text(a.before) ? Date.parse(String(a.before)) : undefined
-      const earlier = (m: Meeting | undefined): m is Meeting => !!m && (before == null || Number.isNaN(before) || m.startedAt < before)
+      const earlier = (m: Meeting | undefined): m is Meeting => !!m && !m.private && (before == null || Number.isNaN(before) || m.startedAt < before)
       const found = q || p
         ? searchIn(q ?? '', limit, f?.id, p).map((h) => d.store.meeting(h.meetingId)).filter(earlier).slice(0, limit)
         : f
           ? d.store.folderMeetingIds(f.id).map((mid) => d.store.meeting(mid)).filter(earlier).slice(0, limit)
-          : d.store.meetings({ before: Number.isNaN(before) ? undefined : before, limit })
+          : d.store.meetings({ before: Number.isNaN(before) ? undefined : before, limit, searchable: true })
       return JSON.stringify(found.map(summary), null, 2)
     },
     async get_meeting(a) {
@@ -227,7 +230,7 @@ export function createMcp(d: McpDeps): Mcp {
     },
     async live_transcript(a) {
       const m = d.app.recording()
-      if (!m) return 'Nothing is recording right now. get_transcript reads a meeting once it is recorded.'
+      if (!m || isPrivate(d.store.db, m.id)) return 'Nothing is recording right now. get_transcript reads a meeting once it is recorded.'
       const since = a.since_ms
       if (since !== undefined && (typeof since !== 'number' || !Number.isFinite(since) || since < 0)) throw new Refusal('since_ms must be a number of milliseconds (next_since_ms from the last call).')
       const all = d.store.segments(m.id)
@@ -259,6 +262,7 @@ export function createMcp(d: McpDeps): Mcp {
           ? "Yogurt's notes model is still downloading, so it can't answer questions yet. Use search and get_transcript instead, or ask again later."
           : `Yogurt is recording a meeting, and on this ${mac ? 'Mac' : 'computer'} it answers questions once the recording ends. Use search and get_transcript meanwhile.`)
       }
+      if (got.sources.some(s => isPrivate(d.store.db, s.meetingId))) throw new Refusal('The available meetings changed. Ask again.')
       return JSON.stringify({
         answer: got.answer, ...(got.stopped ? { note: 'The answer took too long and was stopped; this is what was written.' } : {}),
         sources: got.sources.map((s) => ({ n: s.n, meeting_id: s.meetingId, link: meetingLink(s.meetingId), title: s.title, start: iso(s.startedAt), at: s.atMs == null ? null : clock(s.atMs), excerpt: s.excerpt?.slice(0, 600) ?? null })),
@@ -270,7 +274,7 @@ export function createMcp(d: McpDeps): Mcp {
     async upcoming_meetings() { return events(await d.app.comingUp()) },
     async calendar_day(a) { return events(await d.app.calendarDay(day(a, 'date', { required: true })!)) },
     async list_trash() {
-      return JSON.stringify(d.store.trashed().map((m) => ({ id: m.id, title: m.title, start: iso(m.startedAt), trashed_at: iso(m.trashedAt) })), null, 2)
+      return JSON.stringify(d.store.trashed().filter(m => !m.private).map((m) => ({ id: m.id, title: m.title, start: iso(m.startedAt), trashed_at: iso(m.trashedAt) })), null, 2)
     },
     async get_settings() {
       const s = d.app.settings()
@@ -288,11 +292,16 @@ export function createMcp(d: McpDeps): Mcp {
     async get_audio(a) {
       const m = meetingOf(a.id)
       if (m.state === 'recording') throw new Refusal('This meeting is still being recorded. Its audio is ready once it stops.')
-      const files = (await d.audio(m.id)).map((f) => ({ track: f.track, who: f.track === 'me' ? `${d.me() || 'The person'} (the microphone)` : 'the other side of the call', path: f.path }))
+      const owner = policy(d).p.people ? d.me() : ''
+      const files = (await d.audio(m.id)).map((f) => ({ track: f.track, who: f.track === 'me' ? `${owner || 'The person'} (the microphone)` : 'the other side of the call', path: f.path }))
+      meetingOf(m.id) // the recording may have become private while the files were being located
       return JSON.stringify({ files }, null, 2)
     },
   }
-  const ctx: Ctx = { d, meetingOf, folderOf, summary, log }
+  const ctx: Ctx = { d, meetingOf, folderOf, summary: (m) => {
+    const access = policy(d)
+    return access.unrestrictedText ? summary(m) : access.summary(m)
+  }, log }
   Object.assign(tools, changeHandlers(ctx), importHandlers(ctx))
 
   const ok = (msgId: unknown, result: object) => ({ jsonrpc: '2.0', id: msgId, result })
@@ -305,39 +314,55 @@ export function createMcp(d: McpDeps): Mcp {
   }
 
   return {
-    async handle(msg) {
+    async handle(msg, client = 'Unknown app') {
       if (!msg || typeof msg !== 'object' || (msg as { jsonrpc?: unknown }).jsonrpc !== '2.0' || typeof (msg as { method?: unknown }).method !== 'string') return fail(null, -32600, 'Not a JSON-RPC request')
       const { id: msgId, method, params } = msg as { id?: unknown; method: string; params?: Record<string, unknown> }
       // a notification: nothing comes back
       if (msgId === undefined) return null
+      const access = policy(d)
       if (method === 'initialize') {
         const asked = params?.protocolVersion
         return ok(msgId, {
           protocolVersion: VERSIONS.includes(String(asked)) ? asked : VERSIONS[0],
           capabilities: { tools: {} },
           serverInfo: { name: 'yogurt', title: 'Yogurt', version: d.version },
-          instructions: `Yogurt holds the person's meeting notes, transcripts and recordings on this ${mac ? 'Mac' : 'computer'}. Use list_meetings or search to find a meeting, then get_meeting, get_transcript or get_audio. During a meeting, live_transcript follows what is being said. Each meeting comes with a link (yogurt://meeting/<id>) that opens it in Yogurt: give it to the person when you point them to a meeting.`
+          instructions: !access.unrestrictedText || !access.p.audio ? 'Use only the tools and meeting fields available under the current Yogurt permissions. Use the yogurt://meeting/ links to cite sources.' : `Yogurt holds the person's meeting notes, transcripts and recordings on this ${mac ? 'Mac' : 'computer'}. Use list_meetings or search to find a meeting, then get_meeting, get_transcript or get_audio. During a meeting, live_transcript follows what is being said. Each meeting comes with a link (yogurt://meeting/<id>) that opens it in Yogurt: give it to the person when you point them to a meeting.`
             + " With changes allowed in Yogurt's Settings, it can also file and edit meetings, take notes of a call, write a meeting's summary or the person's notes (set_summary, set_my_notes), and bring in meetings from other notes apps (create_meeting).",
         })
       }
       if (method === 'ping') return ok(msgId, {})
-      if (method === 'tools/list') return ok(msgId, { tools: listed })
+      if (method === 'tools/list') return ok(msgId, { tools: listed.filter(t => access.allowed(t.name, CHANGES.has(t.name))) })
       if (method === 'tools/call') {
         const name = String(params?.name ?? '')
         const tool = tools[name]
         const a = params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments as Args : {}
-        if (!tool) return said(msgId, `Yogurt has no tool called ${name}.`, true)
+        if (!Object.hasOwn(tools, name)) return said(msgId, `Yogurt has no tool called ${name}.`, true)
         if (!d.enabled()) return said(msgId, 'Yogurt has connecting AI apps turned off. The person can turn it on in Yogurt: Settings, AI apps.', true)
         const change = CHANGES.has(name)
         if (change && !d.changesEnabled()) {
+          access.audit(client, name, a, false)
           logged(name, a, 'refused: changes off')
           return said(msgId, 'Yogurt lets AI apps read meetings but not change them. The person can allow changes in Yogurt: Settings, AI apps, "Let AI apps make changes".', true)
         }
+        if (!access.allowed(name, change)) {
+          access.audit(client, name, a, false)
+          return said(msgId, denied, true)
+        }
         try {
-          const body = await tool(a)
+          if (!access.unrestrictedText && name === 'restore_meeting') access.check(a.id, true)
+          const recording = name === 'live_transcript' && d.app.recording()
+          if (recording) access.check(recording.id)
+          const projected = access.unrestrictedText ? undefined : access.projected(name, a)
+          const body = projected ?? await tool(a)
+          // Settings can change while a model is working or files are being located.
+          if (!d.enabled() || (change && !d.changesEnabled()) || JSON.stringify(policy(d).p) !== JSON.stringify(access.p))
+            throw new Refusal(denied)
+          access.audit(client, name, a, true)
           if (change) logged(name, a, 'ok')
-          return said(msgId, body)
+          return said(msgId, access.redact(body))
         } catch (e) {
+          access.audit(client, name, a, false)
+          if (!access.unrestrictedText) return said(msgId, denied, true)
           if (e instanceof Refusal) { if (change) logged(name, a, 'refused'); return said(msgId, e.message, true) }
           console.error(`mcp: ${name} failed`, e)
           if (change) logged(name, a, 'failed')

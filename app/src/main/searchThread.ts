@@ -18,7 +18,7 @@ export function validPeople(store: Store, people: unknown): people is Person[] |
 
 export function resultCards(store: Store, folder?: string, hits?: SearchHit[]): SearchResult[] {
   if (hits && !hits.length) return []
-  const cards = store.meetingCards({ limit: hits?.length ?? 3, folder, ids: hits?.map(h => h.meetingId) })
+  const cards = store.meetingCards({ limit: hits?.length ?? 3, folder, ids: hits?.map(h => h.meetingId), searchable: true })
   const byId = new Map(cards.map(c => [c.id, c]))
   return (hits ?? cards.map(c => ({ meetingId: c.id, parts: [], confident: false, snippetField: undefined }))).flatMap(hit => {
     const card = byId.get(hit.meetingId)

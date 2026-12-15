@@ -35,8 +35,9 @@ export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segment
   })
   ipcMain.handle('share:copy', async (_e, id: unknown, what: unknown, side: unknown): Promise<'copied' | 'nothing' | 'failed'> => {
     if (typeof id !== 'string' || (what !== 'notes' && what !== 'transcript')) return 'nothing'
-    const notes = what === 'notes' ? notesOf(d.store, id, side) : null
     const meeting = d.store.meeting(id)
+    if (meeting?.private) return 'failed'
+    const notes = what === 'notes' ? notesOf(d.store, id, side) : null
     const data = notes
       ? toClipboard(notes.summary && meeting && toPlainText(notes.md).trim() ? withHead(meeting, notes.md) : notes.md, notes.summary && d.includeRecordingCredit())
       : transcriptClipboard(transcript(id))
@@ -51,7 +52,7 @@ export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segment
   })
   ipcMain.handle('share:save', async (_e, id: unknown, _side: unknown): Promise<'saved' | 'cancelled' | 'failed'> => {
     const m = typeof id === 'string' ? d.store.meeting(id) : undefined
-    if (!m) return 'failed'
+    if (!m || m.private) return 'failed'
     // tests name the file themselves; people get the Mac's save panel
     let path: string | undefined = isFake() ? process.env.YOGURT_EXPORT_PATH : undefined
     if (!path) {
@@ -66,8 +67,10 @@ export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segment
       // Stage on the destination's filesystem: a failed write must not truncate an earlier export.
       staging = await mkdtemp(join(dirname(path), '.yogurt-export-'))
       const file = join(staging, 'notes.md')
+      if (d.store.meeting(m.id)?.private) return 'failed'
       const notes = d.store.notes(m.id)
       await writeFile(file, toMarkdownFile(m, notes.enhanced ?? notes.mine, transcript(m.id), d.includeRecordingCredit(), notes.enhanced != null ? notes.mine : ''), 'utf8')
+      if (d.store.meeting(m.id)?.private) return 'failed'
       await rename(file, path)
       return 'saved'
     } catch (err) {

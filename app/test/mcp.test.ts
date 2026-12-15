@@ -17,7 +17,7 @@ describe('the MCP server', () => {
     expect(odd.result.protocolVersion).toBe('2025-06-18')
   })
   it('lists its tools: the reading ones read only, the rest marked as changes, and removing or replacing ones as destructive', async () => {
-    const { mcp } = setup()
+    const { mcp } = setup({ changes: true })
     const r = await mcp.handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) as { result: { tools: Array<{ name: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean } }> } }
     const tools = r.result.tools
     const reading = ['list_folders', 'list_meetings', 'get_meeting', 'get_transcript', 'live_transcript', 'search', 'ask', 'list_people', 'upcoming_meetings', 'calendar_day', 'list_trash', 'get_settings', 'export_meeting', 'get_audio']

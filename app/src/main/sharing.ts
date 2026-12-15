@@ -4,6 +4,7 @@ import { docToMd } from '../shared/markdown'
 import { transcriptDoc } from '../shared/exportNotes'
 import type { SharedLink, ShareOptions, ShareProblem, ShareView, ShareUpdate } from '../shared/sharing'
 import type { Store } from './store'
+import { isPrivate } from './privateMeetings'
 
 const API = 'https://share-api.yogurt.so/v1/shares'
 const DAY = 86_400_000
@@ -72,7 +73,7 @@ export function createSharing(d: { store: Store; storage: Storage; changed(): vo
   }
   const summary = (id: string): SharedSummary | undefined => {
     const meeting = store.meeting(id)
-    if (!meeting) return
+    if (!meeting || meeting.private) return
     const notes = store.notes(id)
     return { v: 1, title: meeting.title, startedAt: meeting.startedAt,
       durationMs: meeting.durationMs ?? (meeting.endedAt == null ? null : Math.max(0, meeting.endedAt - meeting.startedAt)),
@@ -88,7 +89,7 @@ export function createSharing(d: { store: Store; storage: Storage; changed(): vo
     const view: ShareView = { meetingId: id, title: content?.title ?? r?.title ?? '', startedAt: content?.startedAt ?? r?.startedAt ?? 0,
       summary: content?.summary ?? '', available: !!content && store.meeting(id)?.trashedAt == null,
       ...(shared ? { share: shared, problem: shared.problem } : {}) }
-    if (r?.status === 'live' && r.secret) {
+    if (r?.status === 'live' && r.secret && !isPrivate(store.db, id)) {
       try { view.url = shareLink('https://yogurt.so', r.id, secrets.open(r.secret).key) }
       catch { view.problem = 'storage' }
     }
@@ -133,6 +134,7 @@ export function createSharing(d: { store: Store; storage: Storage; changed(): vo
   const update = (id: string, options?: ShareUpdate) => run(id, async () => {
     const saved = latest(id), r = saved && expire(saved)
     if (!r || r.status !== 'live') return
+    if (isPrivate(store.db, id)) return
     if (!options && store.meeting(id)?.trashedAt != null) return
     if (d.busy(id)) { if (options) { save({ ...r, retry: options }); throw new ShareError('busy') } pending.set(id, now()); return }
     const content = summary(id)
@@ -148,6 +150,7 @@ export function createSharing(d: { store: Store; storage: Storage; changed(): vo
     if (transcriptHash !== r.transcriptHash) body.transcript = words ? await checkedSeal(secret.key, 'transcript', words) : null
     if (options?.days) body.expiresAt = now() + options.days * DAY
     if (!Object.keys(body).length) { if (r.problem || r.retry || options) save({ ...r, problem: undefined, retry: undefined }); return }
+    if (isPrivate(store.db, id)) return
     if (!accept(await send('PUT', r.id, secret.ownerToken, body), r)) return
     save({ ...r, title: content?.title ?? r.title, startedAt: content?.startedAt ?? r.startedAt, summaryHash, transcriptHash, transcript: include,
       expiresAt: body.expiresAt ?? r.expiresAt, problem: undefined, retry: undefined })
@@ -184,6 +187,7 @@ export function createSharing(d: { store: Store; storage: Storage; changed(): vo
         const expiresAt = now() + options.days * DAY
         d.progress?.(id, 'encrypting')
         const body = { summary: await checkedSeal(key, 'summary', content), ...(words ? { transcript: await checkedSeal(key, 'transcript', words) } : {}), expiresAt }
+        if (isPrivate(store.db, id)) throw new ShareError('unavailable')
         d.progress?.(id, 'uploading')
         const response = await send('POST', undefined, undefined, body)
         if (response.status === 404) throw new ShareError('expired')

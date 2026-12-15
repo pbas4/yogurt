@@ -35,8 +35,9 @@ export async function serveMcp(path: string, mcp: Mcp, onClients: (names: string
           names.set(sock, typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : t('An AI app'))
           changed()
         }
+        const client = names.get(sock)
         chain = chain.then(async () => {
-          const reply = msg === null ? { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Not JSON' } } : await mcp.handle(msg)
+          const reply = msg === null ? { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Not JSON' } } : await mcp.handle(msg, client)
           if (reply && !sock.destroyed) sock.write(JSON.stringify(reply) + '\n')
         }).catch((e) => console.error('mcp: answering failed', e))
       }

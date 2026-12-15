@@ -8,6 +8,12 @@ import { i18nKeys } from '../scripts/i18n-keys.mjs'
 const keys: string[] = i18nKeys()
 // Keep the previous search, recording-indicator and microphone tooltip translations alongside their replacements.
 const retainedLabels = ['Meetings with {name}', 'Mute', 'Mute my mic in Yogurt', 'Show Yogurt in the menu bar to hide the pill.', 'Show floating recording pill', 'Unmute', 'Unmute my mic in Yogurt']
+// The replaced MCP warning had translations, but no English table entries.
+const retainedTranslations = [
+  'Apps on this Mac can read your meetings, notes, transcripts and recordings. If an app uses an online AI, what it reads goes to that AI.',
+  'Apps on this computer can read your meetings, notes, transcripts and recordings. If an app uses an online AI, what it reads goes to that AI.',
+  ...retainedLabels,
+]
 const dir = join(__dirname, '../src/shared/locales')
 const load = (id: string): Record<string, Entry> => JSON.parse(readFileSync(join(dir, `${id}.json`), 'utf8'))
 const blanks = (s: string) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort()
@@ -252,7 +258,7 @@ describe.each(LOCALES.filter((l) => l.id !== 'en'))('$english', ({ id }) => {
     expect(keys.filter((k) => !(k in table))).toEqual([])
   })
   it('keeps exactly the retained labels beyond the current UI strings', () => {
-    expect(Object.keys(table).filter((k) => !keys.includes(k)).sort()).toEqual(retainedLabels)
+    expect(Object.keys(table).filter((k) => !keys.includes(k)).sort()).toEqual(retainedTranslations)
   })
   it('keeps every blank, and leaves none empty', () => {
     const wrong = Object.entries(table).filter(([k, v]) => {

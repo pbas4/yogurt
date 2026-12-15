@@ -71,6 +71,16 @@ test('an AI app on this Mac reads meetings through yogurt-mcp only once Settings
     expect(transcript.isError).toBe(false)
     expect(transcript.text).toMatch(/^\[\d\d:\d\d\] /)
 
+    expect((await ai.tool('get_audio', { id: meetings[0].id })).isError).toBe(true)
+    await page.getByLabel('Transcripts', {exact:true}).uncheck()
+    await page.getByRole('button',{name:'Save permissions'}).click()
+    await expect(page.getByText('Permissions saved')).toBeVisible()
+    for (const name of ['get_transcript','export_meeting','live_transcript','ask']) {
+      expect((await ai.tool(name, {id:meetings[0].id})).isError).toBe(true)
+    }
+    const log=await page.evaluate(async()=> (await window.yogurt.assistant({type:'access'})).audit)
+    expect(log).toContainEqual(expect.objectContaining({client:'Test client',tool:'get_audio',allowed:false}))
+
     // Block the temporary write in this disposable profile while leaving the saved permission readable.
     const tempSettings = join(userData, 'settings.json.tmp')
     mkdirSync(tempSettings)

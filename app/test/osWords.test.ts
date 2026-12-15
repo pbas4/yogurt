@@ -25,7 +25,6 @@ describe('Mac text', () => {
   // every key that names the Mac, exactly as it was before Windows and Linux: each is shown only on a Mac,
   // or beside its own Windows and Linux sentence. A new one belongs here only if it is Mac only too.
   const MAC = [
-    'Apps on this Mac can read your meetings, notes, transcripts and recordings. If an app uses an online AI, what it reads goes to that AI.',
     "Calendars from the Mac's Calendar app appear above automatically.",
     'Connect the calendars on this Mac to see your upcoming meetings.',
     'Everything stays on your Mac.',
@@ -50,7 +49,7 @@ describe('Mac text', () => {
   it('has a Windows and Linux sentence beside each one shown there', () => {
     for (const k of [
       'Everything stays on your computer.', 'Saved on this computer',
-      'Yogurt stores your meetings, notes and audio on this computer.', 'Apps on this computer can read your meetings, notes, transcripts and recordings. If an app uses an online AI, what it reads goes to that AI.',
+      'Yogurt stores your meetings, notes and audio on this computer.',
       'Match Windows', 'Match my system', 'Open at login',
       'Show Yogurt in the notification area', 'Show Yogurt in the tray', 'Show in File Explorer', 'Show in Files',
     ]) expect(keys).toContain(k)

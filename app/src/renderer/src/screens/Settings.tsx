@@ -1,3 +1,4 @@
+import { AccessSettings } from '../components/AccessSettings'
 import { SettingsActions, SettingsStatus, SettingsChoices, SettingsSelect, SettingsLabel, SettingsInfo, SettingsDetailLink, titleOnOverflow } from '../components/SettingsKit'
 import { AppIconPicker } from '../components/AppIconPicker'
 import { DictationSettings } from '../components/DictationSettings'
@@ -747,13 +748,14 @@ function AiApps({ heading = true, summary = false }: { heading?: boolean; summar
         <div className="settings-row">
           <div className="settings-row-copy">
             <span className="settings-label">{t('Let AI apps read your meetings')}</span>
-            <SettingsInfo>{osWords({ mac: t('Apps on this Mac can read your meetings, notes, transcripts and recordings. If an app uses an online AI, what it reads goes to that AI.'), other: t('Apps on this computer can read your meetings, notes, transcripts and recordings. If an app uses an online AI, what it reads goes to that AI.') })}</SettingsInfo>
+            <SettingsInfo>Connected apps may send permitted meeting data to an online AI. Review access below before enabling this switch.</SettingsInfo>
           </div>
           <SettingsToggle data-testid="ai-apps-toggle" role="switch" aria-checked={on} aria-label={t('Let AI apps read your meetings')} onClick={toggle} className="settings-toggle">
             <span className="settings-toggle-knob" />
           </SettingsToggle>
         </div>
 
+        <AccessSettings />
         {on && status &&
           <div className="settings-row">
             <div className="settings-row-copy">

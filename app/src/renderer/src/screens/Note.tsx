@@ -24,6 +24,10 @@ import { Modal, ModalClose } from '../components/Modal'
 import { NotesModelWait } from '../components/NotesModelWait'
 import { SummaryWaiting } from '../components/SummaryWaiting'
 import { NoteTemplate } from '../components/SummaryTemplates'
+import { SummaryHistory } from '../components/SummaryHistory'
+import { MeetingBookmarks } from '../components/MeetingBookmarks'
+import { MeetingEdits } from '../components/MeetingEdits'
+import { PublishButton } from '../components/Publish'
 import { Editor, type EditorPageUndo } from '../components/Editor'
 import { connectPageUndo, PageUndo } from '../pageUndo'
 import { mergeNoteView } from '../noteMerge'
@@ -72,7 +76,8 @@ function TabLoader() {
 }
 
 /** A meeting keeps its reading tab when revisited; an explicit source or recording action can still switch it. */
-export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResumeRequested }: {
+export function Note({ id, go = route=>window.yogurt.nav.go(route), onTitleChange, at, folderSuggestion, onSource, onResumeRequested }: {
+  go?: (route: string) => void
   onSource: (s: LibrarySource, match?: string) => void
   id: string; onTitleChange: (meeting: Pick<MeetingView, 'id' | 'title'>) => void
   /** A citation target: null ms selects notes; seq identifies each Open action. */
@@ -167,6 +172,9 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const notesButton = useRef<HTMLButtonElement>(null)
   const summaryButton = useRef<HTMLButtonElement>(null)
   const [rewriteOpen, setRewriteOpen] = useState(false)
+  const [history, setHistory] = useState<number>()
+  const [bookmark, setBookmark] = useState<{ ms: number; seq: number; bookmark: true }>()
+  const bookmarkSeq = useRef(0)
   const [editedHere, setEditedHere] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -186,6 +194,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   useEffect(() => {
     if (!at || !notes || !m || sourceDone.current === at.seq) return
     sourceDone.current = at.seq
+    setBookmark(undefined)
     picked.current = true
     setPrimary(at.ms === null ? 'notes' : 'transcript')
     if (at.ms === null) {
@@ -223,9 +232,11 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
 
   useEffect(() => {
     requestFinish(false)
+    setBookmark(undefined); setHistory(undefined)
     setTabPointer(false); setNotes(undefined); current.current = undefined; setView(readingViews.get(id)?.view ?? 'mine'); picked.current = readingViews.has(id); typing.current = false; setEditedHere(false); setRewriteOpen(false); setRenaming(false); setDeleting(false); setResumeConfirm(false); setResumeFailed(false)
     const show = (v: NoteView) => {
       const first = !current.current
+      if (v.previewId) setHistory(v.previewId)
       if (v.replaced) pageUndo.invalidate(v.replaced.side)
       // what they typed here is newer than any copy from the app; notes written again for new people replace it unless edited (noteMerge.ts)
       const { view, keptEdits, resaveMine } = mergeNoteView(current.current, v)
@@ -329,7 +340,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   const recent = useBoundaryTime(resumeUntil) < resumeUntil
   const stoppedHere = session?.stopped?.id === id
   const finished = !!m && (m.state === 'stopped' || m.state === 'done' || stoppedHere) && m.trashedAt == null
-  const resumable = finished && m?.source !== 'audio-file'
+  const resumable = finished && m?.source !== 'audio-file' && m?.source !== 'meeting-edit'
   const headerResume = resumable && !session?.recording && (recent || stoppedHere && (m?.state === 'recording' || m?.stopSavePending))
   const resumeBusy = starting || !!m?.stopSavePending
   const recording = m?.state === 'recording'
@@ -452,8 +463,8 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           state={displayedProcessing === 'summarizing' ? undefined : displayedProcessing} summarizing={displayedProcessing === 'summarizing'}
           arriving={statusArrived.current && !reducedMotion} leaving={!processing}
           onStop={() => void (transcribing ? window.yogurt.transcript.stop(id) : window.yogurt.notes.stop(id)).catch(() => toasts.add({ type: 'error', title: t("Yogurt couldn't make that change. Try again.") }))} />}
-        <ShareMenu id={id} shown={shown} status={notes.status} summaryLabel={summaryLabel} hasEnhanced={hasSummary} hasNotes={!!notes.mine.trim()} hasTranscript={hasTranscript} trashed={trashed} beforeUse={saveAll} />
-          <NoteMenu key={id} recordingActions={recording && !stoppedHere && !session?.recording ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined}
+        <ShareMenu privateMeeting={m.private} id={id} shown={shown} status={notes.status} summaryLabel={summaryLabel} hasEnhanced={hasSummary} hasNotes={!!notes.mine.trim()} hasTranscript={hasTranscript} trashed={trashed} beforeUse={saveAll} />
+          <NoteMenu meetingId={id} privateMeeting={m.private} key={id} recordingActions={recording && !stoppedHere && !session?.recording ? { paused: !!m.paused, busy: pausing, pause: () => { void togglePause() }, stop: stopRecording } : undefined}
             transcription={{reason:transcriptReason,run:()=>void runTranscript(true)}} generation={generation} hasSummary={hasSummary} edited={notes.edited || editedHere} rewriteOpen={rewriteOpen} setRewriteOpen={setRewriteOpen}
             onWriteAgain={(note) => { if (!generation || generation.reason) return; pickPrimary('notes'); pick('enhanced'); void writeAgain(note) }} recording={recording} savePending={m.stopSavePending} trashed={trashed} onRename={() => setRenaming(true)} onDelete={() => { void saveAll().then((saved) => { if (!saved) return; if (trashed) setDeleting(true); else void moveToTrash(id, `/note/${id}`) }) }}
             folders={(close) => <FolderPicker testId="note-menu-folders" meetingId={id} onNew={() => { close(); setNamingFolder(true) }} />} />
@@ -475,6 +486,24 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
             <div><dt>{t('Folder')}</dt><dd><FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} /></dd></div>
           </dl>
           {!trashed && <NoteTemplate key={id} meetingId={id} title={m.title} active={m.state === 'prepared' || m.state === 'recording'} hasSummary={hasSummary} disabled={notes.status === 'waiting' || notes.status === 'writing'} />}
+          {!trashed && (recording || finished) && <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
+            <MeetingBookmarks key={id} id={id} recording={recording && !stoppedHere} paused={!!m.paused}
+              available={hasTranscript || hasAudio} jump={ms => {
+                pickTab('transcript')
+                setBookmark({ ms, seq: --bookmarkSeq.current, bookmark: true })
+              }} />
+            {finished && !recording && !m.stopSavePending && <>
+              {notes.enhanced != null && <button className="workspace-button" data-testid="summary-history" aria-haspopup="dialog"
+                disabled={summarizing || transcribing} onClick={() => void saveAll().then(saved => { if (saved) setHistory(0) })}>Summary history</button>}
+              {!m.private && <MeetingEdits id={id} go={go} beforeEdit={saveAll} />}
+              {!m.private && <PublishButton key={id} id={id} beforePublish={saveAll} />}
+              {history !== undefined && <SummaryHistory key={`history-${id}-${history}`} id={id} current={notes.enhanced ?? ''} edited={notes.edited} previewId={history}
+                beforeApply={saveAll} close={applied => {
+                  setHistory(undefined)
+                  if (applied) { setEditedHere(false); pickTab('notes', 'enhanced') }
+                }} />}
+            </>}
+          </div>}
             {trashed && (
               <div data-testid="note-trashed" role="status" className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 text-[13px] leading-relaxed">
                 <Trash2 size={16} aria-hidden="true" className="shrink-0 text-muted" />
@@ -524,7 +553,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
                 <div className="contents" hidden={shown !== 'enhanced'}>{manualSummary && notes.status === 'idle' ? <ManualSummary disabled={!generation || !!generation.reason} onGenerate={requestRewrite} /> : <Enhanced key={id} pageUndo={{ history: pageUndo, field: 'enhanced', reveal: () => revealEditor('enhanced') }} presentation={summaryState} activity={activity} setup={setup} focus={primary === 'notes' && shown === 'enhanced' && at?.ms === null ? at : undefined} notes={notes} disabled={starting} onChange={(md) => { setEditedHere(true); const next = { ...current.current!, enhanced: md }; current.current = next; setNotes(next); enhancedSave.change(md) }} onBlur={enhancedSave.flush} onRetry={requestRewrite} />}</div>
           </NoteReadingPane>
           {(primary === 'transcript' || transcriptVisited) && <section hidden={primary !== 'transcript'} id="note-transcript-panel" role="tabpanel" aria-labelledby="note-transcript-tab" className="note-content note-transcript-pane">
-            <Transcript notice={noteTranscriptNotice(m, { recording, hasAudio, hasTranscript, run: () => void runTranscript(), upload: () => void openAudioUpload() })} id={id} processing={transcribing || finishingTranscript} replacing={!!m.transcriptionAgain} recording={recording} active={primary === 'transcript'} inline scroll={readingScroll} floating={floating} toolbar={transcriptToolbar} focus={at?.ms != null ? { ...at, ms: at.ms } : undefined} />
+            <Transcript notice={noteTranscriptNotice(m, { recording, hasAudio, hasTranscript, run: () => void runTranscript(), upload: () => void openAudioUpload() })} id={id} processing={transcribing || finishingTranscript} replacing={!!m.transcriptionAgain} recording={recording} active={primary === 'transcript'} inline scroll={readingScroll} floating={floating} toolbar={transcriptToolbar} focus={bookmark ?? (at?.ms != null ? { ...at, ms: at.ms } : undefined)} />
           </section>}
           </div>
         </div>
@@ -569,7 +598,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           {recording && recorder?.meetingId === id && <MicFeedback state={recorder.micState} paused={!!m.paused} />}
           {!recording && recorder?.meetingId === id && recorder.micState === 'unconfirmed' && <MicFeedback state="unconfirmed" />}
           {recording && hint && <RecordingHint hint={hint} />}
-          {createPortal(<div className="note-floating-ask"><Ask id={id} recording={recording} anchor={chatAnchor} onSource={onSource} /></div>, document.body)}
+          {!m.private && createPortal(<div className="note-floating-ask"><Ask id={id} recording={recording} anchor={chatAnchor} onSource={onSource} /></div>, document.body)}
         </footer>
       </div>
       {deleting && <DeleteNote id={id} title={m.title} onDone={() => setDeleting(false)} />}

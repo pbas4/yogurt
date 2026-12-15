@@ -190,7 +190,7 @@ export function Transcript({ id, notice, processing=false, replacing=false, reco
   id: string; notice?: TranscriptNotice; processing?:boolean; replacing?:boolean; recording: boolean; inline?: boolean; active?: boolean; toolbar?: HTMLElement | null; onClose?: () => void
   scroll?: RefObject<HTMLElement | null>; floating?: HTMLElement | null
   /** a line to show and mark (an answer's source): ms into the meeting; seq: each time it is asked for */
-  focus?: { ms: number; match?: string; seq: number }
+  focus?: { ms: number; match?: string; seq: number; bookmark?: true }
 }) {
   const { lines:savedLines, draft, live, loaded, failed, retry } = useLines(id,replacing)
   const savedOrDraft=useMemo(()=>replacing?transcriptReplacement(savedLines,draft):savedLines,[savedLines,draft,replacing])
@@ -228,6 +228,12 @@ export function Transcript({ id, notice, processing=false, replacing=false, reco
   }, [id, recording, processing])
   const player = useRef<PlayerHandle>(null)
   const playable = !processing && tracks.length > 0
+  const lastBookmark = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!active || !playable || !focus?.bookmark || focus.seq === lastBookmark.current || !player.current) return
+    lastBookmark.current = focus.seq
+    player.current.seekTo(focus.ms)
+  }, [active, playable, focus?.seq])
   const playbackDock = useRef<HTMLDivElement>(null)
   const [playbackInset, setPlaybackInset] = useState(0)
   const visibility = useRef<ReturnType<typeof attachPlayerVisibility> | null>(null)

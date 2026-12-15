@@ -26,7 +26,7 @@ async function launch() {
   const db = new DatabaseSync(join(userData, 'yogurt.db'), { timeout: 5000 })
   return { app, page, id, db, out }
 }
-const fail = (db: DatabaseSync) => db.exec("CREATE TRIGGER test_rewrite_failure BEFORE INSERT ON notes BEGIN SELECT RAISE(FAIL, 'rewrite save failed'); END")
+const fail = (db: DatabaseSync, table: 'notes' | 'summary_versions' = 'notes') => db.exec(`CREATE TRIGGER test_rewrite_failure BEFORE INSERT ON ${table} BEGIN SELECT RAISE(FAIL, 'rewrite save failed'); END`)
 const recover = (db: DatabaseSync) => db.exec('DROP TRIGGER IF EXISTS test_rewrite_failure')
 
 test('a failed rewrite keeps the previous edited Enhanced note visible, copyable and exportable; retry replaces it', async () => {
@@ -35,7 +35,7 @@ test('a failed rewrite keeps the previous edited Enhanced note visible, copyable
     const prior = 'My exact decision before the failed rewrite.'
     await page.getByTestId('note-enhanced-editor').fill(prior)
     await expect(page.getByTestId('note-save-status')).toHaveAttribute('data-state', 'saved')
-    fail(db)
+    fail(db, 'summary_versions')
     await page.getByTestId('note-menu-button').click()
     await page.getByTestId('note-write-again').click()
     await page.getByTestId('note-write-again-confirm').click()
@@ -79,6 +79,7 @@ test('a failed rewrite keeps the previous edited Enhanced note visible, copyable
     expect((await page.evaluate((id) => window.yogurt.notes.get(id), id))!.enhanced).toContain(edited)
     await retry.click()
     await page.getByTestId('note-write-again-confirm').click()
+    await page.getByTestId('summary-version-apply').click()
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done')
     await expect(page.getByTestId('note-enhanced-editor')).toContainText('Launch plan')
     await expect(page.getByTestId('note-enhanced-rewrite-failed')).toHaveCount(0)

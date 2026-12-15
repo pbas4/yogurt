@@ -58,6 +58,16 @@ beforeEach(() => {
 })
 afterEach(() => { hooks.effects.forEach(effect => effect.cleanup?.()); setLanguage('en'); vi.useRealTimers(); vi.unstubAllGlobals() })
 
+it('replaces sharing with a visible Private label and offers revocation if a link is still live', async () => {
+  props.privateMeeting = true
+  list.mockResolvedValue([live])
+  draw(); await settle()
+  expect(find('private-meeting')).toBeDefined()
+  expect(find('share-button')).toBeUndefined()
+  expect(find('share-export')).toBeUndefined()
+  expect(find('private-stop-sharing')).toBeDefined()
+})
+
 it.each([false, true])('puts link, copy and export in one Share menu (live link=%s)', async linked => {
   list.mockResolvedValue(linked ? [live] : [])
   await open()

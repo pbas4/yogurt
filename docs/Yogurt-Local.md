@@ -10,7 +10,7 @@ To roll back the initial migration, quit both apps. Keep a copy of the newer pro
 
 Yogurt Local defaults to **Menu bar and Dock**. While its window is active you can use the normal Mac application menus. Change **Settings → General → Show Yogurt in** to customize the icons for this build. The original Yogurt app keeps its own choice.
 
-The window keeps its size and position when they fit on a connected screen. If a display goes away, the window fits inside the remaining work area, centering on the primary display when its old position is entirely off-screen. A hidden or minimized window stays that way until you reopen it.
+The window keeps its size and position when they fit on a connected screen. If a display goes away, the window fits inside the remaining work area, centering on the primary display when its old position is entirely off-screen. A hidden or minimized window stays that way until you reopen it. Use **Window → Move to Main Display** (⌥⌘0) to bring it back to the primary screen.
 
 ## Meeting tools
 
@@ -30,9 +30,40 @@ The window keeps its size and position when they fit on a connected screen. If a
   | Sprint retrospective | Team Retro, Sprint 22 retrospective |
   | Leadership meeting | Leadership sync, Leadership team |
 
-- Changing templates keeps existing summaries intact. Open the meeting menu and choose **Regenerate summary** to apply the change. A one-time rewrite request takes priority. Custom templates control the final structure, including whether the summary should include next steps.
+- Changing templates keeps existing summaries intact. Choose **Regenerate summary** in the meeting menu, compare the proposed text with the current summary and decide which to keep. Summary history keeps up to 20 versions per meeting. Automatic summaries and approved MCP changes can still update the note directly. A one-time rewrite request takes priority. Custom templates control the final structure, including whether the summary should include next steps.
 
 For a project review, try “Group notes under Decisions, Risks and Next steps. For each action, include an owner and date only if stated. Keep unresolved questions separate.”
+
+## My actions
+
+Open **My actions** in the sidebar. Older meetings are indexed in small batches on this computer. The new controls and extraction patterns use English.
+
+- **My actions** collects suggestions from first-person commitments on your microphone, checkboxes in My notes and actions assigned to you in a summary. Set **Your name** in **Connections** to help with ownership. Check the source before changing a suggestion from **Review** to **Open**, **Waiting**, **Done** or **Dismissed**. Follow a timestamp to a transcript match. Summary and My notes sources may have no exact timestamp. Accepted work stays visible if the summary changes.
+- **Decisions** lets you review proposed decisions, record them and link replacements to superseded decisions. For more reliable extraction use headings such as “Decisions”, “Action items”, “Blockers” and “Open questions”. Include owners and due dates when known. Identical wording can group separate items, and paraphrases can create duplicates or be missed.
+- **People** adds teams, roles, aliases and private notes to the directory. Review duplicate profiles before merging. Attendance is unconfirmed until you mark it in meeting history. Upcoming calendar events remain invitations.
+- **Weekly digest** groups meetings by role and folder and includes accomplishments, decisions, outstanding work, blockers, repeated topics and suggested priorities. Use the week controls to browse or copy Markdown. While Yogurt is running, a dot appears on this tab from Friday at 16:00 local time or over the weekend. Reports are rebuilt from currently visible meetings and current statuses.
+- **Rules** runs the first rule whose supplied conditions all match. Filter by title, attendee, calendar, recurring series or minimum length. Choose a template, destination folder, role, summary focus or vocabulary. A manual template takes priority. Rules can file an unfiled meeting at the end of recording. If no rule chooses a template, Auto uses the title matching above.
+- **Connections → Save configuration** saves an unencrypted JSON file containing templates, rules, people and private profile notes. It omits meetings, audio, integration credentials and MCP permissions. Restore only trusted files. Restoring replaces the rules and default template and updates matching people and templates after confirmation.
+
+## Sharing and privacy
+
+Open **Settings → Connections → AI apps** to manage MCP. These permissions apply to all connected clients, including Codex. Leave **Saved audio paths** off to deny the audio tool. To share only summary and transcript text, select **Summaries** and **Transcripts**, clear the other content and change options, set any date range and folder exclusions, then click **Save permissions**. Review the choices before enabling the master switch. Leave the separate switch for changes off for read-only use.
+
+Meeting IDs, links, times and folder metadata can still be returned. Allowed text can contain names, addresses or other sensitive details. These controls cover the Yogurt Local MCP server. They cannot limit independent access to local files or another server such as the original app. **Recent access** shows up to 200 calls with a self-reported client name, tool, time, outcome and sometimes a meeting ID. Some tools disappear with restricted permissions. For example, Ask requires all text, participant names and emails, live access and no folder or date limits.
+
+Mark a note **Private meeting** in the meeting menu to exclude it from general search, Ask, MCP, My actions, exports, meeting backups, sharing and phone sync. You can still open the note directly. This setting does not encrypt data or erase prior exports, copies, contact entries or earlier answers. If a link was already shared, check that revocation succeeded when online. The official app shares the profile and does not enforce these local controls.
+
+## Obsidian and Jira
+
+Use **My actions → Connections** to select a vault. Meeting notes go to `Wiki/Meetings`, the decision register to `Wiki/Decisions` and personal follow-ups to `Work/Tasks`. Use a unique name or alias from `Wiki/People` for the task owner. Review the destination and text before saving. Keep hand edits outside the marked Yogurt section. Refresh stops if that section has been edited.
+
+Enter the HTTPS Jira site for issue links. To draft an issue, add the numeric project and issue type IDs too. Review a tracked action with **Draft Jira issue**. Copy the text or explicitly open the draft in Jira. Opening it sends fields in a URL which can appear in browser history. Some sites ignore prefilled fields. Submit the issue yourself in Jira.
+
+## Recording and editing
+
+Press ⇧⌘B in the recording note to bookmark a moment. Select a bookmark later to jump back. A sustained quiet microphone or call can trigger a warning after 30 seconds.
+
+Use **Split or merge** on a finished, non-private meeting. The operation makes new meetings and keeps the originals. A line crossing a cut stays with the first part. If you merge meetings, both need audio or both must be transcript-only. Audio copies use uncompressed WAV and can take extra space.
 
 ## Reviewing updates
 
@@ -43,7 +74,9 @@ Keep the customized version on your fork’s `main`. Use `origin` for the fork a
 3. Review the diff, including any workflow changes. If needed, resolve conflicts on the update branch against your fork’s `main`. Use a merge commit when accepting the update so future checks can recognize the original release. The installed app stays on the previous build throughout review.
 4. After the merge, quit Yogurt Local. From the clean `main` checkout run `sh scripts/yogurt-local.sh update`. The command accepts only a fast-forward from `origin/main`. It runs checks, builds the app, verifies signatures, starts the notes engine and tests a temporary fake profile before replacing the local app. It prints the path to the previous bundle. A failed build leaves the installed app intact.
 
-To compare releases from your checkout without publishing anything, use `node scripts/check-upstream.mjs` with Node 24 or newer.
+Once the changes reach the default branch and Actions is enabled, the daily workflow summary also reports the status of six upstream proposals. These cover [client authentication](https://github.com/FrigadeHQ/yogurt/pull/94), [retention](https://github.com/FrigadeHQ/yogurt/pull/95), [consecutive calls](https://github.com/FrigadeHQ/yogurt/pull/281), [microphone warnings](https://github.com/FrigadeHQ/yogurt/pull/311), [model providers](https://github.com/FrigadeHQ/yogurt/pull/133) and [settings sync](https://github.com/FrigadeHQ/yogurt/pull/326). The check reports open, closed, merged or unavailable. It never applies a proposal.
+
+To compare releases and check these proposals from your checkout without publishing anything, use `node scripts/check-upstream.mjs` with Node 24 or newer. To check only the six proposals without fetching Git references, run `node scripts/check-upstream.mjs --proposals-only`.
 
 ## Local build
 

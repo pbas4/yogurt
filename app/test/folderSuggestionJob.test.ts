@@ -34,6 +34,12 @@ it('leaves an unsure pick unfiled', async () => {
   jobs.schedule(m.id); await settled()
   expect(store.foldersOf(m.id)).toEqual([])
 })
+it('does not read private notes for folder suggestions', async () => {
+  const { store, m, chat, jobs, settled } = setup()
+  store.setPrivate(m.id, true)
+  jobs.refresh(); await settled()
+  expect(chat).not.toHaveBeenCalled()
+})
 it('a dismissed proposal stays dismissed after folders change', async () => {
   const { store, m, f, jobs, settled, chat } = setup()
   jobs.schedule(m.id); await settled()

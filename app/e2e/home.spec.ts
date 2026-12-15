@@ -36,6 +36,12 @@ test('a new short line replaces the Meetings preview without a reload and keeps 
     const preview = row.getByTestId('past-note-preview')
     await expect(preview).toHaveText('Release date still waiting for agreement')
     await page.evaluate(id => window.yogurt.notes.writeAgain(id), id)
+    await expect.poll(() => page.evaluate(async id => (await window.yogurt.notes.versions(id))[0]?.preview, id)).toBe(true)
+    await expect(preview).toHaveText('Release date still waiting for agreement')
+    expect(await page.evaluate(async id => {
+      const { notes } = window.yogurt
+      return notes.applyVersion(id, (await notes.versions(id))[0].id, (await notes.get(id)).enhanced!)
+    }, id)).toBe(true)
     await expect(preview).toHaveText('Tuesday launch agreed, release notes draft due Friday')
     await row.locator('.native-meeting-link').click()
     await expect(page.getByTestId('note-enhanced-editor')).toContainText('The site goes live on Tuesday')

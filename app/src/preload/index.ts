@@ -2,6 +2,8 @@ import type { PreCallState } from '../shared/preCall'
 import type { MeterPacket } from '../shared/speechWave'
 import type { VoiceModelState } from '../shared/beta'
 import { audioUpload } from './audioUpload'
+import { meetingEdits } from './meetingEdits'
+import { publish } from './publish'
 import type { DictationView } from '../shared/dictation'
 import type { WidgetLayout } from '../shared/widgetMorph'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -16,6 +18,10 @@ function onLevel(channel: 'widget:level' | 'dictation:level', cb: (packet: Meter
 }
 
 const api: YogurtApi = {
+  assistant: cmd=>ipcRenderer.invoke('assistant:run',cmd),
+  onDigest: cb=>{ipcRenderer.on('assistant:ready',cb);return ()=>{ipcRenderer.off('assistant:ready',cb)}},
+  meetingEdits,
+  publish,
   reportRendererError: report => ipcRenderer.send('renderer:error', report),
   platform: process.platform,
   os: platformOf(process.platform, process.env),
@@ -90,6 +96,7 @@ const api: YogurtApi = {
   meetings: {
     takeRecordingReminder: () => ipcRenderer.invoke('meetings:take-recording-reminder'),
     get: (id) => ipcRenderer.invoke('meetings:get', id),
+    setPrivate: (id, value) => ipcRenderer.invoke('meetings:set-private', id, value),
     cards: (o) => ipcRenderer.invoke('meetings:cards', o),
     start: (eventId, folderId) => ipcRenderer.invoke('meetings:start', eventId, folderId),
     createFolderNote: folderId => ipcRenderer.invoke('meetings:folder-note', folderId),
@@ -153,7 +160,15 @@ const api: YogurtApi = {
       return () => { ipcRenderer.off('templates:changed', on) }
     },
   },
+  bookmarks: {
+    list: id => ipcRenderer.invoke('bookmarks:list', id),
+    add: id => ipcRenderer.invoke('bookmarks:add', id),
+    update: (id, bookmark, label) => ipcRenderer.invoke('bookmarks:update', id, bookmark, label),
+  },
   notes: {
+    versions: id => ipcRenderer.invoke('notes:versions', id),
+    version: (id, version) => ipcRenderer.invoke('notes:version', id, version),
+    applyVersion: (id, version, expected) => ipcRenderer.invoke('notes:apply-version', id, version, expected),
     get: (id) => ipcRenderer.invoke('notes:get', id),
     setMine: (id, md, revision) => ipcRenderer.invoke('notes:set-mine', id, md, revision),
     setEnhanced: (id, md, revision) => ipcRenderer.invoke('notes:set-enhanced', id, md, revision),

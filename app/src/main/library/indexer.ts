@@ -23,7 +23,7 @@ export function createIndexer(o: { store: Pick<Store, 'meeting' | 'segments'>; l
   /** a meeting's chunks made now (also from search, for a meeting not reached yet) */
   const chunk = (meetingId: string, signature: string) => {
     const m = o.store.meeting(meetingId)
-    if (!m) return
+    if (!m || m.private) return
     const chunks = chunkTranscript(o.store.segments(meetingId))
     const spoke = chunks.flatMap((c) => c.speakers).filter((s) => s !== 'You' && s !== 'Them')
     const people = [...new Set([...m.attendees.map((a) => a.name.trim()).filter(Boolean), ...spoke])]

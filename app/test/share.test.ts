@@ -49,6 +49,15 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+it('blocks clipboard and manual export of private notes even through direct IPC', async () => {
+  const privateStore = { ...store, meeting: () => ({ ...meeting, private: true }) }
+  hookShare({ store: privateStore as never, includeRecordingCredit: () => false, window: () => undefined })
+  expect(await call('share:copy', 'm', 'notes', 'mine')).toBe('failed')
+  expect(await call('share:save', 'm', 'mine')).toBe('failed')
+  expect(written).toEqual([])
+  expect(dialog.showSaveDialog).not.toHaveBeenCalled()
+})
+
 describe('share:app-link', () => {
   const sender = { mainFrame: {}, getZoomFactor: () => 1.5 }
   const event = { sender, senderFrame: sender.mainFrame }

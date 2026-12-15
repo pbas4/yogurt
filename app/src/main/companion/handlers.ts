@@ -5,6 +5,7 @@ import { createReadStream } from 'node:fs'
 import { mkdir, open, rm, stat, type FileHandle } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import type { Store } from '../store'
+import { isPrivate } from '../privateMeetings'
 import { applyOp, changesSince, type Op, type OpDeps } from './records'
 import { CHUNK_BYTES } from './frames'
 
@@ -209,7 +210,7 @@ export function createHandlers(d: HandlerDeps & { hello: (phoneModel?: unknown) 
     const meetingId = id(body.meetingId)
     if (body.track !== 'me' && body.track !== 'them') throw bad()
     const m = d.store.meeting(meetingId)
-    if (!m || m.trashedAt != null) throw new RequestError('gone')
+    if (!m || m.private || m.trashedAt != null) throw new RequestError('gone')
     const file = (await d.audioFiles(meetingId)).find((f) => f.track === body.track)
     if (!file) throw new RequestError('gone')
     const { size } = await stat(file.path)
@@ -217,6 +218,7 @@ export function createHandlers(d: HandlerDeps & { hello: (phoneModel?: unknown) 
     const of = Math.max(1, Math.ceil(size / CHUNK_BYTES))
     let index = 0
     for await (const part of createReadStream(file.path, { highWaterMark: CHUNK_BYTES })) {
+      if (isPrivate(d.store.db, meetingId)) throw new RequestError('gone')
       await send({ id: reqId, type: 'audioChunk', body: { chunk: (part as Buffer).toString('base64'), index: index++, of, ext } })
     }
     if (index === 0) await send({ id: reqId, type: 'audioChunk', body: { chunk: '', index: 0, of: 1, ext } })
@@ -247,7 +249,10 @@ export function createHandlers(d: HandlerDeps & { hello: (phoneModel?: unknown) 
         case 'ask': {
           const question = str(body.question, 4000)
           if (!question.trim()) throw bad()
-          const r = await d.ask(question, scopeOf(body.scope))
+          const scope = scopeOf(body.scope)
+          if (scope?.meetingIds?.some(id => isPrivate(d.store.db, id))) throw new RequestError('gone')
+          const r = await d.ask(question, scope)
+          if (r.sources.some(s => isPrivate(d.store.db, s.meetingId))) throw new RequestError('gone')
           d.log('COMPANION', 'ask', `sources=${r.sources.length}`)
           return await ok(r)
         }

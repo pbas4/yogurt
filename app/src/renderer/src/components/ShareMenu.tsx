@@ -22,7 +22,7 @@ let linkDialogFor: string | undefined
 export function openWithLinkDialog(id: string) { linkDialogFor = id; window.yogurt.nav.go(`/note/${id}`) }
 
 /** Link, copy and export share one entry. Saving before use protects the latest edits. */
-export function ShareMenu({ id, shown, status, summaryLabel, hasEnhanced, hasNotes, hasTranscript, trashed, beforeUse }: { id: string; shown: 'mine' | 'enhanced'; status: NoteStatus; summaryLabel?: string; hasEnhanced: boolean; hasNotes: boolean; hasTranscript: boolean; trashed: boolean; beforeUse: () => Promise<boolean> }) {
+export function ShareMenu({ id, privateMeeting, shown, status, summaryLabel, hasEnhanced, hasNotes, hasTranscript, trashed, beforeUse }: { id: string; privateMeeting?: boolean; shown: 'mine' | 'enhanced'; status: NoteStatus; summaryLabel?: string; hasEnhanced: boolean; hasNotes: boolean; hasTranscript: boolean; trashed: boolean; beforeUse: () => Promise<boolean> }) {
   const [sharing, setSharing] = useState(() => linkDialogFor === id)
   const [open, setOpen] = useState(false)
   const [said, setSaid] = useState<Feedback>()
@@ -124,6 +124,7 @@ export function ShareMenu({ id, shown, status, summaryLabel, hasEnhanced, hasNot
   }
 
   useEffect(() => {
+    if (privateMeeting) return
     const key = (e: globalThis.KeyboardEvent) => {
       if (!e.repeat && command(e) && e.shiftKey && !e.altKey && !(onMac() && e.ctrlKey) && e.key.toLowerCase() === 'c') {
         e.preventDefault()
@@ -132,7 +133,20 @@ export function ShareMenu({ id, shown, status, summaryLabel, hasEnhanced, hasNot
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [copy])
+  }, [copy, privateMeeting])
+
+  if (privateMeeting) {
+    const stop = async () => {
+      const result = await window.yogurt.share.stop(id).catch(() => undefined)
+      if (!result || result.share?.status === 'live') {
+        retryToast('private-link-error', 'The link may still work. Try stopping it again.', 'private-link-retry', stop)
+      } else toasts.close('private-link-error')
+    }
+    return <div data-testid="private-meeting" className="inline-flex items-center gap-1.5 text-xs text-muted">
+      <Lock size={14} aria-hidden="true" />Private
+      {linked && <button className="ghost-btn text-danger" data-testid="private-stop-sharing" onClick={() => void stop()}>{t('Stop sharing')}</button>}
+    </div>
+  }
 
   const copied = said?.kind === 'copied'
   return (

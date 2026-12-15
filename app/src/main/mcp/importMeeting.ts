@@ -106,6 +106,7 @@ export function meetingImporter(d: ImportDeps, folderOf: Ctx['folderOf'], log: C
   const save = (m: ReturnType<typeof check>, fillMissingTranscript = false) => {
     const already = m.sourceId ? s.meetingFromSource('import', m.sourceId) : undefined
     if (already) {
+      if (already.private) throw new Refusal('This source cannot be imported.')
       // A CSV export can supply the transcript missing from an earlier Basic import.
       if (fillMissingTranscript && m.lines.length && !s.segments(already.id, { hidden: true, last: 1 }).length) {
         const timed = timedLines(m.lines)

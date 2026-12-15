@@ -1,5 +1,6 @@
 import { attachContext, chipScope, contextKey, type ContextChip, type ContextTarget } from '../../shared/askContext'
 import { resolvePeople } from '../people'
+import { privateConversation, publicMeeting } from '../privateMeetings'
 import type { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Chunk } from './chunks'
@@ -33,7 +34,9 @@ export function libraryTables(db: DatabaseSync) {
   if (!(db.prepare('PRAGMA table_info(conversation_turns)').all() as Row[]).some(r => r.name === 'scope')) db.exec('ALTER TABLE conversation_turns ADD COLUMN scope TEXT')
   if (!(db.prepare('PRAGMA table_info(conversation_turns)').all() as Row[]).some(r => r.name === 'steps')) db.exec('ALTER TABLE conversation_turns ADD COLUMN steps TEXT')
   if (!(db.prepare('PRAGMA table_info(conversation_turns)').all() as Row[]).some(r => r.name === 'ask_beta')) db.exec('ALTER TABLE conversation_turns ADD COLUMN ask_beta INTEGER')
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('conversation_turns') WHERE name = 'used_meetings'").get()) db.exec('ALTER TABLE conversation_turns ADD COLUMN used_meetings TEXT')
   const cols = (db.prepare('PRAGMA table_info(conversations)').all() as Row[]).map(r => r.name)
+  if (!cols.includes('private_context')) db.exec('ALTER TABLE conversations ADD COLUMN private_context INTEGER NOT NULL DEFAULT 0')
   for (const [name, definition] of Object.entries({ chips: "TEXT NOT NULL DEFAULT '[]'", draft: "TEXT NOT NULL DEFAULT ''", draft_chips: "TEXT NOT NULL DEFAULT '[]'", current_key: 'TEXT', legacy_meeting_id: 'TEXT', first_chips: 'TEXT' })) {
     if (!cols.includes(name)) db.exec(`ALTER TABLE conversations ADD COLUMN ${name} ${definition}`)
   }
@@ -88,7 +91,7 @@ export class Library {
     const rows = this.db.prepare(`SELECT m.id AS id, m.title AS title, m.attendees AS attendees, count(s.id) AS n, coalesce(sum(length(s.text)), 0) AS len,
       coalesce(sum(s.start_ms), 0) AS st, coalesce(sum(length(coalesce(s.speaker, ''))), 0) AS sp, ls.signature AS have
       FROM meetings m LEFT JOIN segments s ON s.meeting_id = m.id AND s.hidden = 0 LEFT JOIN library_sources ls ON ls.meeting_id = m.id
-      WHERE m.state IN ('done', 'stopped') AND m.trashed_at IS NULL GROUP BY m.id ORDER BY m.started_at DESC`).all() as Row[]
+      WHERE m.state IN ('done', 'stopped') AND m.trashed_at IS NULL AND ${publicMeeting('m.id')} GROUP BY m.id ORDER BY m.started_at DESC`).all() as Row[]
     return rows.flatMap((r) => {
       const signature = createHash('sha1').update(`${r.n}:${r.len}:${r.st}:${r.sp}:${r.title}:${JSON.stringify(resolvePeople(this.db, JSON.parse(String(r.attendees))))}`).digest('hex')
       return r.have === signature ? [] : [{ meetingId: String(r.id), signature }]
@@ -112,7 +115,7 @@ export class Library {
   /** chunks this model has not read yet, newest meetings first */
   unembedded(model: string, limit: number): Array<LibraryChunk & { title: string }> {
     return (this.db.prepare(`SELECT c.*, m.title AS title FROM library_chunks c JOIN meetings m ON m.id = c.meeting_id
-      WHERE (c.vector IS NULL OR c.vector_model IS NOT ?) AND m.trashed_at IS NULL ORDER BY m.started_at DESC, c.start_ms LIMIT ?`).all(model, limit) as Row[])
+      WHERE (c.vector IS NULL OR c.vector_model IS NOT ?) AND m.trashed_at IS NULL AND ${publicMeeting('m.id')} ORDER BY m.started_at DESC, c.start_ms LIMIT ?`).all(model, limit) as Row[])
       .map((r) => ({ ...toChunk(r), title: String(r.title) }))
   }
   setVector(id: number, model: string, v: Float32Array) {
@@ -120,7 +123,7 @@ export class Library {
   }
   /** every vector this model made (of the meetings given), none of a meeting in the Trash */
   vectors(model: string, meetingIds?: string[]): Array<{ id: number; meetingId: string; vector: Float32Array }> {
-    const live = 'meeting_id NOT IN (SELECT id FROM meetings WHERE trashed_at IS NOT NULL)'
+    const live = `meeting_id NOT IN (SELECT id FROM meetings WHERE trashed_at IS NOT NULL) AND ${publicMeeting('meeting_id')}`
     const rows = meetingIds
       ? this.db.prepare(`SELECT id, meeting_id, vector FROM library_chunks WHERE vector_model = ? AND ${live} AND meeting_id IN (${meetingIds.map(() => '?').join(', ')})`).all(model, ...meetingIds)
       : this.db.prepare(`SELECT id, meeting_id, vector FROM library_chunks WHERE vector_model = ? AND ${live}`).all(model)
@@ -128,12 +131,12 @@ export class Library {
   }
   /** the chunks asked for, in the order asked */
   chunks(ids: number[]): LibraryChunk[] {
-    const get = this.db.prepare('SELECT * FROM library_chunks WHERE id = ?')
+    const get = this.db.prepare(`SELECT * FROM library_chunks WHERE id = ? AND ${publicMeeting('meeting_id')}`)
     return ids.flatMap((id) => { const r = get.get(id) as Row | undefined; return r ? [toChunk(r)] : [] })
   }
   /** a meeting's chunks in order */
   chunksOf(meetingId: string): LibraryChunk[] {
-    return (this.db.prepare('SELECT * FROM library_chunks WHERE meeting_id = ? ORDER BY start_ms').all(meetingId) as Row[]).map(toChunk)
+    return (this.db.prepare(`SELECT * FROM library_chunks WHERE meeting_id = ? AND ${publicMeeting('meeting_id')} ORDER BY start_ms`).all(meetingId) as Row[]).map(toChunk)
   }
 
   /**
@@ -145,7 +148,7 @@ export class Library {
     const match = words.map((w) => `"${w.replace(/"/g, '')}"`).join(' OR ')
     const within = meetingIds ? ` AND s.meeting_id IN (${meetingIds.map(() => '?').join(', ')})` : ''
     const segs = this.db.prepare(`SELECT s.meeting_id AS meeting_id, s.start_ms AS start_ms FROM segments_fts JOIN segments s ON s.id = segments_fts.rowid
-      WHERE segments_fts MATCH ? AND s.hidden = 0${within} ORDER BY segments_fts.rank LIMIT ?`).all(match, ...(meetingIds ?? []), limit) as Row[]
+      WHERE segments_fts MATCH ? AND s.hidden = 0 AND ${publicMeeting('s.meeting_id')}${within} ORDER BY segments_fts.rank LIMIT ?`).all(match, ...(meetingIds ?? []), limit) as Row[]
     const of = this.db.prepare('SELECT id FROM library_chunks WHERE meeting_id = ? AND start_ms <= ? ORDER BY start_ms DESC LIMIT 1')
     const out = new Set<number>()
     for (const s of segs) {
@@ -159,14 +162,14 @@ export class Library {
 
   /** every finished meeting not in the Trash, newest first: what chat across meetings can search */
   finished(includeUnfinished = false): Array<{ id: string; title: string; startedAt: number; attendees: string[] }> {
-    return (this.db.prepare(`SELECT id, title, started_at, attendees FROM meetings WHERE ${includeUnfinished ? '1' : "state IN ('done', 'stopped')"} AND trashed_at IS NULL ORDER BY started_at DESC, rowid DESC`).all() as Row[])
+    return (this.db.prepare(`SELECT id, title, started_at, attendees FROM meetings WHERE ${includeUnfinished ? '1' : "state IN ('done', 'stopped')"} AND trashed_at IS NULL AND ${publicMeeting('id')} ORDER BY started_at DESC, rowid DESC`).all() as Row[])
       .map((r) => ({ id: String(r.id), title: String(r.title), startedAt: Number(r.started_at), attendees: resolvePeople(this.db, JSON.parse(String(r.attendees))).map((a) => a.name).filter(Boolean) }))
 
   }
 
   /** who was in each indexed meeting: the invited and everyone who spoke */
   people(): Array<{ meetingId: string; people: string[] }> {
-    return (this.db.prepare('SELECT meeting_id, people FROM library_sources').all() as Row[]).map((r) => ({ meetingId: String(r.meeting_id), people: JSON.parse(String(r.people)) }))
+    return (this.db.prepare(`SELECT meeting_id, people FROM library_sources WHERE ${publicMeeting('meeting_id')}`).all() as Row[]).map((r) => ({ meetingId: String(r.meeting_id), people: JSON.parse(String(r.people)) }))
   }
 
   /** The picker starts with a few of each kind and can reveal the remaining matches. */
@@ -174,7 +177,7 @@ export class Library {
     const typed = query !== ''
     const folders = this.db.prepare(`SELECT id,name FROM folders WHERE instr(lower(name),lower(?)) > 0
       ORDER BY ${typed ? 'name' : '(SELECT MAX(added_at) FROM folder_meetings WHERE folder_id = folders.id) DESC, created_at DESC'} LIMIT 40`).all(query) as Row[]
-    const meetings = this.db.prepare("SELECT id,title,started_at FROM meetings WHERE trashed_at IS NULL AND instr(lower(title),lower(?)) > 0 ORDER BY started_at DESC LIMIT 40")
+    const meetings = this.db.prepare(`SELECT id,title,started_at FROM meetings WHERE trashed_at IS NULL AND ${publicMeeting('id')} AND instr(lower(title),lower(?)) > 0 ORDER BY started_at DESC LIMIT 40`)
       .all(query) as Row[]
     return [...meetings.map(r => ({ kind: 'meeting' as const, id: String(r.id), title: String(r.title), startedAt: Number(r.started_at) })),
       ...folders.map(r => ({ kind: 'folder' as const, id: String(r.id), title: String(r.name) }))]
@@ -186,7 +189,7 @@ export class Library {
     })
   }
   scope(chips: ContextChip[]) {
-    return chipScope(chips, id => !!this.db.prepare('SELECT 1 FROM meetings WHERE id = ? AND trashed_at IS NULL').get(id),
+    return chipScope(chips, id => !!this.db.prepare(`SELECT 1 FROM meetings WHERE id = ? AND trashed_at IS NULL AND ${publicMeeting('id')}`).get(id),
       id => (this.db.prepare('SELECT meeting_id FROM folder_meetings WHERE folder_id = ?').all(id) as Row[]).map(r => String(r.meeting_id)))
   }
   current(chips: ContextChip[], fresh = false): string {
@@ -262,8 +265,13 @@ export class Library {
       this.db.exec('RELEASE ask_turn'); return id
     } catch (e) { this.db.exec('ROLLBACK TO ask_turn; RELEASE ask_turn'); throw e }
   }
-  setTurn(id: number, answer: string, stopped: boolean, sources: LibrarySource[], steps?: AgentStep[], askBeta?: boolean) {
-    this.db.prepare('UPDATE conversation_turns SET answer = ?, stopped = ?, sources = ?, steps = ?, ask_beta = ?, waiting_model = 0 WHERE id = ?').run(answer, stopped ? 1 : 0, JSON.stringify(sources), steps ? JSON.stringify(steps) : null, askBeta === undefined ? null : Number(askBeta), id)
+  hasPrivateContext(id: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM conversations WHERE id = ? AND ${privateConversation}`).get(id)
+  }
+  setTurn(id: number, answer: string, stopped: boolean, sources: LibrarySource[], steps?: AgentStep[], askBeta?: boolean, inputs = sources) {
+    // Keep only IDs for uncited inputs so later privacy changes still protect the answer.
+    const used = JSON.stringify([...new Set(inputs.map(s => s.meetingId))])
+    this.db.prepare('UPDATE conversation_turns SET answer = ?, stopped = ?, sources = ?, steps = ?, ask_beta = ?, used_meetings = ?, waiting_model = 0 WHERE id = ?').run(answer, stopped ? 1 : 0, JSON.stringify(sources), steps ? JSON.stringify(steps) : null, askBeta === undefined ? null : Number(askBeta), used, id)
   }
   setTurnMode(id: number, on: boolean) { this.db.prepare('UPDATE conversation_turns SET ask_beta = ? WHERE id = ?').run(Number(on), id) }
   waitingTurns(): Array<{ conversationId: string; id: number; question: string }> {

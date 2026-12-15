@@ -75,6 +75,9 @@ test('a summary template follows a prepared note through recording, regeneration
     const rewrite = 'Use Dutch.'
     await page.getByTestId('note-regenerate-input').fill(rewrite)
     await page.getByTestId('note-write-again-confirm').click()
+    await expect(page.getByTestId('summary-preview')).toContainText('Launch plan')
+    await expect(editor).toHaveText(manual)
+    await page.getByTestId('summary-version-apply').click()
     await expect(editor).toContainText('Launch plan')
     const prompt = (await prompts()).at(-1)!
     expect(prompt).toContain(revised)

@@ -9,7 +9,7 @@ import { createPreCallLog } from './preCallLog'
 import { createPreCallPresence } from './preCallPresence'
 import { createModelStorage, modelsInUse } from './models'
 import { importPhoneRecording } from './companion/phoneImport'
-import { loadWindowState, mainWindowOptions, saveWindowState, watchWindowDisplay } from './windowState'
+import { loadWindowState, mainWindowOptions, recoverWindow, saveWindowState, watchWindowDisplay } from './windowState'
 import { trustSystemCertificates } from './systemCerts'
 import { createSavedTranscriptions } from './savedTranscription'
 import { transcriptionBusy } from '../shared/transcription'
@@ -75,7 +75,7 @@ import { createSignals } from './detectSignals'
 import { createMicWatch, spawnHelperWatch } from './micWatch'
 import { Watcher } from './watch'
 import { createPrompts } from './prompts'
-import { activeMeeting, bindMeetingApp, changeAttendee, getMeeting, initMeetings, onMeetingBound, onMeetingChange, onMeetingStart, onMeetingStop, onMeetingStopSaved, createFolderNote, publishMeetingChange, refreshEventSnapshots, linkEvent, unlinkEvent, prepareMeeting, startPreparedMeeting, resumeMeeting, pauseMeetingClock, renameMeeting, retryStopSave, setAttendees, startMeeting, stopMeeting, stopSavePending, withStopState } from './meeting'
+import { activeMeeting, bindMeetingApp, bookmarkRecording, changeAttendee, getMeeting, initMeetings, onMeetingBound, onMeetingChange, onMeetingStart, onMeetingStop, onMeetingStopSaved, createFolderNote, publishMeetingChange, refreshEventSnapshots, linkEvent, unlinkEvent, prepareMeeting, startPreparedMeeting, resumeMeeting, pauseMeetingClock, renameMeeting, retryStopSave, setAttendees, startMeeting, stopMeeting, stopSavePending, withStopState } from './meeting'
 import { deleteMeeting } from './deleteMeeting'
 import { emptyTrash, moveToTrash, purgeTrash } from './trash'
 import { isId, text, rewriteNote } from './ipcArgs'
@@ -115,14 +115,18 @@ import { betaOn } from '../shared/beta'
 import { agentEnabled } from './library/agent'
 import { hookConversations } from './library/conversations'
 import { hookShare } from './share'
+import { isPrivate, privateEvents } from './privateMeetings'
 import { hookSharing } from './sharingIpc'
 import { hookBackup } from './backupIpc'
 import { hookAutoExport } from './autoExportIpc'
 import { hookFolders } from './foldersIpc'
+import { hookMeetingEdits } from './meetingEditsIpc'
 import { granolaUsed } from './granola'
 import { hookGranola } from './granolaIpc'
 import { garbledPeople, meetingImporter } from './mcp/importMeeting'
 import type { McpApp } from './mcp/server'
+import { hookAssistant } from './assistant/ipc'
+import { hookPublish } from './assistant/publishIpc'
 import { hookMcp } from './mcp'
 import { createQuietStart } from './quietStart'
 import { startArgs, startReason, type StartReason } from './startReason'
@@ -631,14 +635,14 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
   // home: Start notes for a calendar event (looked up here, never taken from the page), or New note with none; an AI
   // app's start_recording the same way, with its own title if it gave one
   // gone: the event left the calendar since the page showed it (moved, cancelled); failed: anything else, in plain words on the page
-  const startNotes = async (o: { eventId?: string; title?: string; folderId?: string }): Promise<StartResult> => {
+  const startNotes = async (o: { eventId?: string; title?: string; folderId?: string }, external = false): Promise<StartResult> => {
     try {
       const cur = activeMeeting()
       if (cur) { goTo(`/note/${cur.id}`); return { id: cur.id, alreadyRecording: true } }
       let event: CalEvent | null = null
       if (o.eventId !== undefined) {
         event = (await comingUp()).find((e) => matchesEvent(e, o.eventId!)) ?? null
-        if (!event) return { error: 'gone' }
+        if (!event || external && (!storeRef || privateEvents(storeRef.db)(event))) return { error: 'gone' }
       }
       return begin({ title: o.title ?? event?.title ?? '', event, app: null, folderId: o.folderId })
     } catch (e) {
@@ -692,7 +696,7 @@ function startDetection(refreshCalendarLinks: () => void, mics: ReturnType<typeo
     if (e.senderFrame !== e.sender.mainFrame || (e.sender !== win?.webContents && !widget.owns(e.sender))) return false
     return isId(id) && typeof muted === 'boolean' && activeMeeting()?.id === id && setMicMuted(id, muted, e.sender === win?.webContents ? 'note' : 'widget')
   })
-  recordingControls = { start: startNotes, pause: pauseRecording }
+  recordingControls = { start: o => startNotes(o, true), pause: pauseRecording }
   ipcMain.handle('meetings:retry-stop-save', (_e, id: unknown) => isId(id) && retryStopSave(id))
   // the menu bar: open, new note or stop, quit; Yogurt stays there with its window closed
   const tray = createTray({
@@ -833,7 +837,10 @@ app.whenReady().then(() => {
   setLanguage(localeOf(settings, systemLocale()))
   updateMainMenu = installAppMenu(() => win, showMain, process.platform, () => hideYogurt({
     pill: () => pillInBackground(), windows: () => BrowserWindow.getAllWindows(), isPill: (w) => isPillWindow(w), appHide: () => app.hide(),
-  }), openSettings)
+  }), openSettings, () => {
+    showMain()
+    if (win) recoverWindow(win, screen)
+  })
   // the interface language's generic titles, so one Yogurt gave in that language is known as generic
   const generic = () => setGenericTitles({ meeting: t('Meeting'), appCall: t('{app} call', { app: '\u0000' }) })
   generic()
@@ -949,6 +956,7 @@ app.whenReady().then(() => {
     } catch (e) { console.warn('Could not save meeting participants to People', e) }
   }
   onMeetingStopSaved(({ id }) => {
+    win?.webContents.send('folders:changed')
     void callNames.finished(id).then(() => saveParticipants(id))
   })
   if (process.platform === 'darwin' || process.platform === 'win32') callWindowOf = (id) => callNames.callWindow(id)
@@ -1231,7 +1239,7 @@ app.whenReady().then(() => {
     if (current) { goTo(`/note/${current.id}`); return { id: current.id } }
     const existing = store.meeting(id)
     // shortcut: imports keep one WAV; add a safe native-recording merge before offering Resume.
-    if (!existing || existing.source === 'audio-file' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
+    if (!existing || existing.source === 'audio-file' || existing.source === 'meeting-edit' || uploads.owns(id) || existing.trashedAt != null || (existing.state !== 'stopped' && existing.state !== 'done')) return { error: 'gone' }
     if (resumingId || stopSavePending(id) || finishing || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
     const analysis = notes.suspendForResume(id)
@@ -1349,8 +1357,38 @@ app.whenReady().then(() => {
   const mics = hookMics({ helper: micListHelper(process.platform) === 'system' || isFake() ? runHelper : audioHelper.run, settingsFile, send: (channel, payload) => win?.webContents.send(channel, payload) })
   hookShare({ store, window: () => win, includeRecordingCredit: () => includesRecordingCredit(loadSettings(settingsFile)) })
   const links = hookSharing({ store, window: () => win, busy: id => ['waiting', 'writing'].includes(notes.view(id).status) })
+  ipcMain.handle('meetings:set-private', async (event, id: unknown, value: unknown) => {
+    if (event.sender !== win?.webContents || event.senderFrame !== event.sender.mainFrame || !isId(id) || typeof value !== 'boolean') return 'failed'
+    if (!store.setPrivate(id, value)) return 'failed'
+    publishMeetingChange(id)
+    if (value) {
+      indexer.forget(id)
+      void indexer.schedule()
+      // Keep local privacy in force even if the share server can't revoke an old link.
+      try {
+        await links.settled(id)
+        await links.end(id)
+        if (links.live(id)) return 'link-live'
+      } catch { return 'link-live' }
+    } else {
+      indexer.restored(id)
+      void indexer.schedule()
+    }
+    return 'saved'
+  })
   const foldersChanged = () => { win?.webContents.send('folders:changed'); folderSuggestions.refresh() }
   hookFolders({ store, changed: foldersChanged })
+  hookMeetingEdits({
+    store, window: () => win, dir: meetingDir,
+    busy: id => {
+      const { status, saves } = notes.view(id)
+      return finishing || resumingId === id || stopSavePending(id) || uploads.owns(id) || transcriptOpen(id)
+        || savedTranscriptions.owns(id) || ['waiting', 'writing'].includes(status) || Object.values(saves ?? {}).some(s => s.status === 'failed')
+    },
+    ready: async id => { await rejoined; await recordingFinished(id); await voices.settled(id) },
+    decode: file => helperDecode(audioHelperPath(), file),
+    changed: () => { win?.webContents.send('meetings:changed'); foldersChanged(); void indexer.schedule() },
+  })
   // every meeting to one file and back; what an import adds shows up on home
   /** a finished meeting's recordings as they were made, one per side: what AI apps are given and what the export folder gets */
   const recordingFiles = async (id: string) => {
@@ -1376,12 +1414,12 @@ app.whenReady().then(() => {
     imported: (id) => { win?.webContents.send('meetings:changed'); void indexer.schedule(); folderSuggestions.schedule(id) },
     rename: (id, title) => !!renameMeeting(id, title),
     setAttendees: (id, people) => setPeople(id, people),
-    linkEvent: (id, eventId, day) => linkMeetingEvent(id, eventId, day).catch(() => false),
+    linkEvent: (id, eventId, day) => linkMeetingEvent(id, eventId, day, true).catch(() => false),
     // the day asked for, else today and tomorrow (what upcoming_meetings shows)
     prepare: async (eventId, day) => {
       for (const at of day !== undefined ? [day] : [Date.now(), Date.now() + 86_400_000]) {
         const event = (await eventsOn(at).catch(() => [])).find((e) => matchesEvent(e, eventId))
-        if (event) return prepareMeeting(event).id
+        if (event && !privateEvents(store.db)(event)) return prepareMeeting(event).id
       }
       return null
     },
@@ -1414,6 +1452,8 @@ app.whenReady().then(() => {
     recording: () => !!activeMeeting() || !!resumingId,
     previouslyImported: () => !!store.db.prepare("SELECT 1 FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*' LIMIT 1").get(),
   })
+  hookAssistant(store,()=>win,me)
+  hookPublish(store, () => win, me, openExternally)
   void hookMcp({
     store, profile: userDataDir(), me, version: app.getVersion(),
     enabled: () => !!loadSettings(settingsFile).aiApps, setEnabled: (on) => { updateSettings(settingsFile, { aiApps: on || undefined }) },
@@ -1446,6 +1486,22 @@ app.whenReady().then(() => {
     win?.webContents.send('templates:changed')
     return store.summaryTemplates()
   })
+  const canReview = (e: Electron.IpcMainInvokeEvent, id: unknown): id is string => {
+    if (e.sender !== win?.webContents || e.senderFrame !== e.sender.mainFrame || !isId(id)) return false
+    const meeting = store.meeting(id)
+    return !!meeting && meeting.trashedAt == null
+  }
+  const rowId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
+  ipcMain.handle('bookmarks:list', (e, id: unknown) => canReview(e, id) ? store.bookmarks(id) : [])
+  ipcMain.handle('bookmarks:add', (e, id: unknown) => canReview(e, id) ? bookmarkRecording(id) : undefined)
+  ipcMain.handle('bookmarks:update', (e, id: unknown, key: unknown, label: unknown) =>
+    canReview(e, id) && rowId(key) && (label === null || typeof label === 'string') && store.updateBookmark(id, key, label))
+  ipcMain.handle('notes:versions', (e, id: unknown) => canReview(e, id) ? store.summaryVersions(id) : [])
+  ipcMain.handle('notes:version', (e, id: unknown, key: unknown) =>
+    canReview(e, id) && rowId(key) ? store.summaryVersion(id, key)?.text : undefined)
+  ipcMain.handle('notes:apply-version', (e, id: unknown, key: unknown, expected: unknown) =>
+    canReview(e, id) && rowId(key) && typeof expected === 'string' && !transcriptionBusy(store.meeting(id)?.transcriptionState)
+      && notes.applySummaryVersion(id, key, expected))
   ipcMain.handle('notes:get', (_e, id: unknown) => (isId(id) ? notes.view(id) : undefined))
   const saveEdit = (id: unknown, side: unknown, md: unknown, revision: unknown): NoteSaveResult => {
     if (!isId(id) || typeof md !== 'string' || !Number.isSafeInteger(revision) || Number(revision) < 1 || (side !== 'mine' && side !== 'enhanced')) return { revision: Number(revision) || 0, status: 'failed', retained: false }
@@ -1460,13 +1516,13 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('notes:stop', (_e, id: unknown) => { if (known(id)) return notes.stop(id) })
   // "Write again", from the note or an AI app; false when it can't start now
-  const writeAgain = (id: unknown, note: unknown): boolean => {
+  const writeAgain = (id: unknown, note: unknown, review = false): boolean => {
     const instruction = rewriteNote(note)
     if (!known(id) || instruction === undefined || transcriptionBusy(store.meeting(id)?.transcriptionState)) return false
-    void notes.writeAgain(id, instruction, true)
+    void notes.writeAgain(id, instruction, true, review)
     return true
   }
-  ipcMain.handle('notes:write-again', (_e, id: unknown, note: unknown) => { writeAgain(id, note) })
+  ipcMain.handle('notes:write-again', (e, id: unknown, note: unknown) => { if (canReview(e, id)) writeAgain(id, note, true) })
   app.on('will-quit', () => { void notes.stopGists(); engine.dispose() })
   // an earlier quit or crash may have left parts unjoined: try again now
   const rejoined = rejoinInterrupted(join(userDataDir(), 'meetings'), async dir => {
@@ -1621,7 +1677,7 @@ app.whenReady().then(() => {
   }
   ipcMain.handle('meetings:set-attendees', (_e, id: unknown, people: unknown) => { setPeople(id, people) })
   /** true: linked (null unlinks); an event not on the calendar that day throws */
-  const linkMeetingEvent = async (id: unknown, eventId: unknown, day?: unknown): Promise<boolean> => {
+  const linkMeetingEvent = async (id: unknown, eventId: unknown, day?: unknown, external = false): Promise<boolean> => {
     const m = isId(id) ? store.meeting(id) : undefined
     if (!m) return false
     if (eventId === null) return !!unlinkEvent(m.id)
@@ -1630,6 +1686,7 @@ app.whenReady().then(() => {
     if (typeof at !== 'number' || !Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) throw new Error('Invalid calendar day')
     const event = (await eventsOn(at, 'link-event')).find((e) => matchesEvent(e, eventId))
     if (!event) throw new Error('Calendar event unavailable')
+    if (external && (isPrivate(store.db, m.id) || privateEvents(store.db)(event))) return false
     if (!linkEvent(m.id, event)) return false
     notes.applyPeople(m.id)
     return true
@@ -1707,7 +1764,7 @@ app.whenReady().then(() => {
       const { id, done } = conversations.ask(null, question, meetingIds ? { scope: meetingIds } : {})
       await done
       const turn = conversations.view(id)?.turns.at(-1)
-      if (!turn || turn.status !== 'done') throw new Error('no answer')
+      if (!turn || turn.status !== 'done' || library.hasPrivateContext(id)) throw new Error('no answer')
       return { answer: turn.answer, sources: askSources(turn.sources) }
     },
     // a meeting recorded on the phone: its audio goes where an imported file's would, then it is transcribed and its

@@ -1,4 +1,7 @@
+import { assistantTables, autoFile, matchingRule, put, read, rules } from './assistant/config'
+import { clean } from '../shared/assistant'
 import { segmentSpeaker, speakerName } from './speakerName'
+import { isPrivate, privateConversationForDeletion, publicMeeting } from './privateMeetings'
 import type { CallSample } from './callNames/attribute'
 import type { TranscriptionState } from '../shared/transcription'
 import { isSpoken, type Spoken } from '../shared/spoken'
@@ -6,9 +9,9 @@ import { eventIds, matchesEvent, type CalEvent } from './calendar'
 import { matchSearchPeople, uniqueSearchPeople } from '../shared/searchPeople'
 import { labelWords, oneEdit, parseSearchQuery, searchWords, shortTitleQuery, type SearchOptions } from '../shared/searchQuery'
 import { echoConfidence } from './asr/echo'
-import { backfillPeople, rememberPeople, resolvePeople, searchPeopleIndex } from './people'
+import { backfillPeople, refreshVisibleNames, rememberPeople, resolvePeople, searchPeopleIndex } from './people'
 import { attendeeMembership, companyDomain, isRoom, matchingOwnEmail, mergeNamedPeople, normalizedEmail, personEmail, sameAttendeeMembership } from '../shared/people'
-import type { MeetingSearch, SearchResult } from '../shared/types'
+import type { MeetingBookmark, MeetingSearch, SearchResult, SummaryVersion } from '../shared/types'
 import type { FolderSuggestionRecord } from '../shared/folderSuggestion'
 import { unusedPreparedNote } from '../shared/agendaNote'
 import { titleTemplate } from './titleTemplate'
@@ -25,6 +28,7 @@ type Row = Record<string, unknown>
 
 export type Person = { name: string; email: string | null }
 export type Meeting = {
+  private?: boolean
   id: string; title: string; startedAt: number; endedAt: number | null; eventId: string | null
   /** Fixed when the note is created; older notes retain their saved start date. */
   createdAt?: number
@@ -47,6 +51,8 @@ export type Meeting = {
   /** Preserve the saved list on calendar links after a manual edit or an import without edit history. */
   keepAttendees?: boolean
   /** Recorded duration when pauses or resumed sessions make wall duration inaccurate. */
+  projectWords?: string[]
+  focus?: string
   durationMs?: number
   /** Some recorded audio still needs a saved transcript, including earlier sessions. */
   transcriptionPending?: boolean
@@ -116,8 +122,9 @@ const folderAppearance = (icon: unknown, color: unknown): FolderAppearance => ({
 const notTrashed = (col: string) => ` AND ${col} NOT IN (SELECT id FROM meetings WHERE trashed_at IS NOT NULL)`
 // Match meetingListTime in shared/dates. Use the same expression in the index, order and page boundary.
 const LIST_TIME = 'CASE WHEN event_id IS NOT NULL AND event_started_at IS NOT NULL THEN event_started_at ELSE started_at END'
-const FOLDER_COLS = `sp.*, (SELECT count(*) FROM folder_meetings x WHERE x.folder_id = sp.id${notTrashed('x.meeting_id')}) AS count,
-  (SELECT max(m.started_at) FROM folder_meetings x JOIN meetings m ON m.id = x.meeting_id WHERE x.folder_id = sp.id AND m.trashed_at IS NULL) AS latest_at`
+const folderCols = (searchable = false) => `sp.*, (SELECT count(*) FROM folder_meetings x WHERE x.folder_id = sp.id${notTrashed('x.meeting_id')}${searchable ? ' AND ' + publicMeeting('x.meeting_id') : ''}) AS count,
+  (SELECT max(m.started_at) FROM folder_meetings x JOIN meetings m ON m.id = x.meeting_id WHERE x.folder_id = sp.id AND m.trashed_at IS NULL${searchable ? ' AND ' + publicMeeting('m.id') : ''}) AS latest_at`
+const FOLDER_COLS = folderCols()
 /** a folder name: one line, trimmed, at most 200 characters; blank is no name */
 const folderName = (name: string) => name.replace(/\s+/g, ' ').trim().slice(0, 200)
 
@@ -268,6 +275,8 @@ export class Store {
         attendees TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL, language TEXT);
       CREATE INDEX IF NOT EXISTS meetings_started ON meetings(started_at);
       CREATE INDEX IF NOT EXISTS meetings_event ON meetings(event_id);
+      CREATE TABLE IF NOT EXISTS private_meetings (
+        meeting_id TEXT NOT NULL PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS segments (
         id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
         track TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, text TEXT NOT NULL, speaker TEXT);
@@ -276,6 +285,14 @@ export class Store {
         id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id TEXT NOT NULL UNIQUE REFERENCES meetings(id) ON DELETE CASCADE,
         mine TEXT NOT NULL DEFAULT '', enhanced TEXT, edited INTEGER NOT NULL DEFAULT 0);
 
+      CREATE TABLE IF NOT EXISTS meeting_bookmarks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        ms INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '');
+      CREATE INDEX IF NOT EXISTS bookmarks_time ON meeting_bookmarks(meeting_id, ms);
+      CREATE TABLE IF NOT EXISTS summary_versions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL, content TEXT NOT NULL, edited INTEGER NOT NULL, written_with TEXT, preview INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS versions_latest ON summary_versions(meeting_id, id DESC);
       CREATE TABLE IF NOT EXISTS summary_templates (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX IF NOT EXISTS summary_template_default ON summary_templates(is_default) WHERE is_default = 1;
@@ -383,6 +400,7 @@ export class Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS people (email TEXT PRIMARY KEY, display_name TEXT, seen_names TEXT NOT NULL DEFAULT "[]", first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL)')
     // Explicit contacts are independent of observed aliases and the names shown on saved meetings.
     this.db.exec('CREATE TABLE IF NOT EXISTS saved_people (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, name_key TEXT NOT NULL)')
+    assistantTables(this.db)
     if (!hadPeople) backfillPeople(this.db)
     companionTables(this.db)
     // chat across meetings: its chunks, vectors and saved conversations (library/store.ts)
@@ -428,7 +446,8 @@ export class Store {
   private readMeeting(r: Row): Meeting {
     const { ownEmail: savedOwnEmail, ...m } = toMeeting(r)
     const ownEmail = m.eventId ? normalizedEmail(savedOwnEmail) : matchingOwnEmail(m.attendees, this.ownEmails())
-    return { ...m, ...(ownEmail ? { ownEmail } : {}), attendees: resolvePeople(this.db, m.attendees) }
+    const hidden = isPrivate(this.db, m.id)
+    return { ...m, ...(hidden && { private: true }), ...(ownEmail ? { ownEmail } : {}), attendees: hidden ? m.attendees : resolvePeople(this.db, m.attendees) }
   }
   renameAttendee(id: string, index: number, raw: string, address?: string | null): boolean {
     const name = raw.replace(/\s+/g, ' ').trim().slice(0, 200)
@@ -441,12 +460,13 @@ export class Store {
     if (address?.trim() && (!email || email.length > 200)) return false
     return this.writeAtomically(() => {
       const changedAddress = email !== previousEmail
-      const known = changedAddress && email && this.db.prepare('SELECT 1 FROM people WHERE email = ?').get(email)
-      if (email && !known) {
+      const hidden = isPrivate(this.db, id)
+      const known = !hidden && changedAddress && email && this.db.prepare('SELECT 1 FROM people WHERE email = ?').get(email)
+      if (!hidden && email && !known) {
         rememberPeople(this.db, [changedAddress ? { name, email } : person])
         this.db.prepare('UPDATE people SET display_name = ? WHERE email = ?').run(name, email)
       }
-      if (!email || changedAddress) {
+      if (hidden || !email || changedAddress) {
         const previous = attendeeMembership(people)
         if (email && people.some((p, i) => i !== index && p.email && personEmail(p.email) === email)) people.splice(index, 1)
         else people[index] = known ? resolvePeople(this.db, [{ name: '', email }])[0] : { name, email }
@@ -468,7 +488,8 @@ export class Store {
   }
   close() { this.db.close() }
 
-  private writeAtomically<T>(write: () => T): T {
+  /** Synchronous writes only. Savepoints let multi-meeting edits include each Store write. */
+  writeAtomically<T>(write: () => T): T {
     this.db.exec('SAVEPOINT meeting_write')
     try {
       const result = write()
@@ -490,16 +511,17 @@ export class Store {
         .run(id, m.title, m.startedAt, m.endedAt, m.eventId, m.app, JSON.stringify(m.attendees), m.state, language, titleSource, m.durationMs ?? null, m.eventStartedAt ?? null, m.eventEndedAt ?? null, m.eventTitle ?? null, m.eventCalendarName ?? null, m.eventCalendarSource ?? null, m.source ?? null, m.sourceId ?? null, Number(!!m.transcriptionPending), Number(!!m.transcriptionDeferred), ownEmail, Number(!!m.keepAttendees), Number(!!m.summaryManual), m.transcriptionState ?? null, m.createdAt ?? Date.now())
       if (m.state === 'prepared' || m.state === 'recording') this.enableAutoTemplate(id, m.title)
       else this.db.prepare('INSERT INTO meeting_templates (meeting_id, template_id) SELECT ?, id FROM summary_templates WHERE is_default = 1').run(id)
-      rememberPeople(this.db, m.attendees)
+      if (m.private) this.db.prepare('INSERT INTO private_meetings (meeting_id) VALUES (?)').run(id)
+      else rememberPeople(this.db, m.attendees)
       if (m.trashedAt != null) this.trashMeeting(id, m.trashedAt)
       if (m.folderId !== undefined) this.addToFolder(m.folderId, id)
       return this.meeting(id)!
     })
   }
-  updateMeeting(id: string, patch: Partial<Omit<Meeting, 'id'>>) {
+  updateMeeting(id: string, patch: Partial<Omit<Meeting, 'id' | 'private'>>) {
     if (patch.attendees) patch = { ...patch, attendees: this.mergeNames(id, patch.attendees, patch.ownEmail) }
     if (patch.ownEmail) this.rememberOwnEmail(patch.ownEmail)
-    if (patch.attendees) rememberPeople(this.db, patch.attendees)
+    if (patch.attendees && !isPrivate(this.db, id)) rememberPeople(this.db, patch.attendees)
     const col: Record<string, string> = { title: 'title', startedAt: 'started_at', endedAt: 'ended_at', eventId: 'event_id', eventStartedAt: 'event_started_at', eventEndedAt: 'event_ended_at', eventTitle: 'event_title', eventCalendarName: 'event_calendar_name', eventCalendarSource: 'event_calendar_source', ownEmail: 'own_email', app: 'app', attendees: 'attendees', keepAttendees: 'keep_attendees', state: 'state', language: 'language', titleSource: 'title_source', durationMs: 'duration_ms', transcriptionPending: 'transcription_pending', transcriptionDeferred: 'transcription_deferred', summaryManual: 'summary_manual', transcriptionState: 'transcription_state', transcriptionAgain: 'transcription_again', transcriptionSpoken: 'transcription_spoken', sourceId: 'source_id' }
     const keys = Object.keys(patch).filter((k) => k in col && (patch as Row)[k] !== undefined)
     if (!keys.length) return
@@ -516,11 +538,19 @@ export class Store {
       vals.push(attendeeMembership(patch.attendees))
     }
     const update = () => this.db.prepare(`UPDATE meetings SET ${assignments.join(', ')} WHERE id = ?`).run(...vals, id)
-    if (patch.title === undefined && !patch.state) { update(); return }
+    if (patch.title === undefined && !patch.state && !patch.attendees && !patch.eventId && !patch.eventCalendarName && !patch.eventEndedAt) { update(); return }
     this.writeAtomically(() => {
       update()
-      if (patch.state === 'stopped' || patch.state === 'done') this.disableAutoTemplate(id)
-      else if (patch.title !== undefined && patch.titleSource !== 'auto') this.matchTemplate(id, patch.title)
+      if (patch.state === 'stopped' || patch.state === 'done') {
+        if (rules(this).length && this.db.prepare('SELECT 1 FROM automatic_templates WHERE meeting_id=?').get(id)) {
+          this.matchTemplate(id, this.meeting(id)!.title)
+        }
+        if (patch.state === 'stopped' || patch.endedAt != null) autoFile(this,id)
+        this.disableAutoTemplate(id)
+      } else if (patch.titleSource !== 'auto' && (patch.title !== undefined || rules(this).length)) {
+        const title = patch.title ?? this.meeting(id)?.title
+        if (title !== undefined) this.matchTemplate(id,title)
+      }
     })
   }
   /** Refresh every note still linked to this occurrence, including alternate calendar IDs. */
@@ -549,6 +579,9 @@ export class Store {
     const rows = this.db.prepare(`UPDATE meetings SET ${columns.map(c => `${c} = ?`).join(', ')}, prepared_event_end = CASE WHEN prepared_event_end IS NOT NULL THEN ? END
       WHERE event_id IN (${ids.map(() => '?').join(', ')}) AND (${columns.map(c => `${c} IS NOT ?`).join(' OR ')}) RETURNING *`)
       .all(...values, event.end, ...ids, ...values) as Row[]
+    if (rules(this).length) {
+      for (const row of rows) this.matchTemplate(String(row.id), String(row.title))
+    }
     return rows.map(r => this.readMeeting(r))
   }
   /** Gone for good: its lines, notes and chat go with it (ON DELETE CASCADE; the search tables follow by trigger) */
@@ -558,7 +591,7 @@ export class Store {
     const rows = this.db.prepare(`SELECT m.*, n.mine, n.enhanced, n.edited,
       (SELECT count(*) FROM segments s WHERE s.meeting_id = m.id) AS segments,
       (SELECT count(*) FROM chat_turns c WHERE c.meeting_id = m.id) AS chats
-      FROM meetings m LEFT JOIN notes n ON n.meeting_id = m.id WHERE m.state = 'prepared' AND m.prepared_event_end IS NOT NULL AND m.trashed_at IS NULL
+      FROM meetings m LEFT JOIN notes n ON n.meeting_id = m.id WHERE m.state = 'prepared' AND m.prepared_event_end IS NOT NULL AND m.trashed_at IS NULL AND ${publicMeeting('m.id')}
       AND NOT EXISTS (SELECT 1 FROM folder_meetings fm WHERE fm.meeting_id = m.id)`).all() as Row[]
     let removed = 0
     for (const r of rows) {
@@ -569,7 +602,38 @@ export class Store {
     }
     return removed
   }
-  deleteMeeting(id: string) { this.db.prepare('DELETE FROM meetings WHERE id = ?').run(id) }
+  deleteMeeting(id: string) {
+    this.writeAtomically(() => {
+      if (isPrivate(this.db, id)) {
+        // Saved conversations outlive their source. Keep them local even after its privacy row cascades away.
+        this.db.prepare(`UPDATE conversations SET private_context = 1 WHERE ${privateConversationForDeletion}`).run(id)
+        // Future backups still need to scrub deleted FTS tokens and attendee metadata. Keep no meeting id.
+        put(this.db, 'privateDeletions', read(this.db, 'privateDeletions', 0) + 1)
+      }
+      this.db.prepare('DELETE FROM meetings WHERE id = ?').run(id)
+    })
+  }
+  setPrivate(id: string, value: boolean): boolean {
+    const m = this.meeting(id)
+    if (!m) return false
+    if (!!m.private === value) return true
+    return this.writeAtomically(() => {
+      if (value) {
+        this.db.prepare('INSERT INTO private_meetings (meeting_id) VALUES (?)').run(id)
+        refreshVisibleNames(this.db, m.attendees)
+      } else {
+        this.db.prepare('DELETE FROM private_meetings WHERE meeting_id = ?').run(id)
+        rememberPeople(this.db, m.attendees)
+      }
+      // Reconcile paired phones and the automatic exporter, even if the note text never changes again.
+      const log = this.db.prepare('INSERT OR REPLACE INTO companion_changes (entity,entity_id,at) VALUES (?,?,?)')
+      const now = Date.now()
+      for (const entity of ['meeting', 'notes', 'segments']) log.run(entity, id, now)
+      for (const f of this.foldersOf(id)) log.run('folderMembers', f.id, now)
+      if (!value) for (const p of m.attendees) if (p.email) log.run('people', personEmail(p.email), now)
+      return true
+    })
+  }
   /**
    * Moved to the Trash: everything of it stays (lines, notes, audio, its places in folders) so a restore puts it back
    * as it was, but every list, search and chat leaves it out. Never while it records. false: it wasn't moved.
@@ -590,7 +654,18 @@ export class Store {
   }
   meeting(id: string): Meeting | undefined {
     const r = this.db.prepare('SELECT * FROM meetings WHERE id = ?').get(id) as Row | undefined
-    return r ? this.readMeeting(r) : undefined
+    if (!r) return
+    const m = this.readMeeting(r)
+    const list = rules(this)
+    if (list.length) {
+      const match = matchingRule(m,list)
+      if (match?.focus) m.focus = match.focus
+      const folders = this.foldersOf(id).map(f=>clean(f.name))
+      const terms = list.filter(rule=>rule===match || rule.folder && folders.includes(clean(rule.folder)))
+        .flatMap(rule=>rule.words.split(/[,\n]/)).map(w=>w.trim()).filter(Boolean)
+      if(terms.length) m.projectWords=terms
+    }
+    return m
   }
   /** a meeting brought in from another app, by that app's own id for it (backups and imports keep it) */
   meetingFromSource(source: string, sourceId: string): Meeting | undefined {
@@ -606,10 +681,10 @@ export class Store {
     const r = this.db.prepare('SELECT * FROM meetings WHERE event_id = ? AND trashed_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1').get(eventId) as Row | undefined
     return r ? this.readMeeting(r) : undefined
   }
-  meetings({ before, limit }: { before?: number; limit: number }): Meeting[] {
-    const rows = before == null
-      ? this.db.prepare('SELECT * FROM meetings WHERE trashed_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT ?').all(limit)
-      : this.db.prepare('SELECT * FROM meetings WHERE trashed_at IS NULL AND started_at < ? ORDER BY started_at DESC, rowid DESC LIMIT ?').all(before, limit)
+  meetings({ before, limit, searchable }: { before?: number; limit: number; searchable?: boolean }): Meeting[] {
+    const rows = this.db.prepare(`SELECT * FROM meetings WHERE trashed_at IS NULL
+      ${searchable ? 'AND ' + publicMeeting('id') : ''} ${before == null ? '' : 'AND started_at < ?'}
+      ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(...(before == null ? [] : [before]), limit)
     return (rows as Row[]).map(r => this.readMeeting(r))
   }
 
@@ -675,15 +750,13 @@ export class Store {
   }
   addSegments(segs: Omit<Segment, 'id'>[]) {
     const ins = this.db.prepare('INSERT INTO segments (meeting_id, track, start_ms, end_ms, text, speaker, hidden, echo_confident) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    this.db.exec('BEGIN')
-    try {
+    this.writeAtomically(() => {
       for (const s of segs) {
         const r = ins.run(s.meetingId, s.track, s.startMs, s.endMs, s.text, segmentSpeaker(s.speaker), s.hidden ? 1 : 0, s.hidden && s.echoConfident ? 1 : 0)
         // a hidden line is not for search
         if (s.hidden) this.db.prepare("INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', ?, ?)").run(r.lastInsertRowid, s.text)
       }
-      this.db.exec('COMMIT')
-    } catch (e) { this.db.exec('ROLLBACK'); throw e }
+    })
   }
   /** the meeting's lines in order; hidden echo lines left out unless asked for */
   /** last: only the latest lines (the recorder's hover reads a recent tail, however long the meeting runs) */
@@ -776,7 +849,9 @@ export class Store {
   private matchTemplate(meetingId: string, title: string) {
     const auto = this.db.prepare('SELECT fallback_id FROM automatic_templates WHERE meeting_id = ?').get(meetingId)
     if (!auto) return
-    const match = titleTemplate(title, this.summaryTemplates().templates)
+    const templates=this.summaryTemplates().templates
+    const name=matchingRule(this.meeting(meetingId)!,rules(this))?.template
+    const match = name==='Yogurt' ? {id:''} : (name && templates.find(t=>clean(t.name)===clean(name))) || titleTemplate(title, templates)
     this.setMeetingTemplate(meetingId, match?.id ?? String(auto.fallback_id ?? ''))
   }
   private setMeetingTemplate(meetingId: string, id: string) {
@@ -834,18 +909,68 @@ export class Store {
     })
   }
 
+  bookmarks(meetingId: string): MeetingBookmark[] {
+    return this.db.prepare('SELECT id, ms, label FROM meeting_bookmarks WHERE meeting_id = ? ORDER BY ms, id')
+      .all(meetingId).map(row => ({ id: Number(row.id), ms: Number(row.ms), label: String(row.label) }))
+  }
+  addBookmark(meetingId: string, ms: number): MeetingBookmark {
+    const result = this.db.prepare('INSERT INTO meeting_bookmarks (meeting_id, ms) VALUES (?, ?)').run(meetingId, ms)
+    return { id: Number(result.lastInsertRowid), ms, label: '' }
+  }
+  updateBookmark(meetingId: string, id: number, label: string | null) {
+    if (label === null) return !!this.db.prepare('DELETE FROM meeting_bookmarks WHERE meeting_id = ? AND id = ?').run(meetingId, id).changes
+    if (label.length > 120) return false
+    return !!this.db.prepare('UPDATE meeting_bookmarks SET label = ? WHERE meeting_id = ? AND id = ?').run(label.trim().replace(/\s+/g, ' '), meetingId, id).changes
+  }
+
+  /** Fetch bodies individually so the chooser never loads twenty potentially long summaries. */
+  summaryVersions(meetingId: string): SummaryVersion[] {
+    return this.db.prepare('SELECT id, at, edited, preview FROM summary_versions WHERE meeting_id = ? ORDER BY id DESC')
+      .all(meetingId).map(row => ({ id: Number(row.id), at: Number(row.at), edited: !!row.edited, preview: !!row.preview }))
+  }
+  summaryVersion(meetingId: string, id: number) {
+    const row = this.db.prepare('SELECT content, edited, preview, written_with FROM summary_versions WHERE meeting_id = ? AND id = ?').get(meetingId, id)
+    if (row) return { text: String(row.content), edited: !!row.edited, preview: !!row.preview, stamp: row.written_with == null ? null : String(row.written_with) }
+  }
+  saveSummaryVersion(meetingId: string, text: string, edited: boolean, stamp: string | null, preview: boolean) {
+    return this.writeAtomically(() => {
+      const { lastInsertRowid } = this.db.prepare('INSERT INTO summary_versions (meeting_id, at, content, edited, written_with, preview) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(meetingId, Date.now(), text, Number(edited), stamp, Number(preview))
+      this.db.prepare('DELETE FROM summary_versions WHERE meeting_id = ? AND id NOT IN (SELECT id FROM summary_versions WHERE meeting_id = ? ORDER BY id DESC LIMIT 20)').run(meetingId, meetingId)
+      return Number(lastInsertRowid)
+    })
+  }
+  applySummaryVersion(meetingId: string, id: number, expected: string) {
+    return this.writeAtomically(() => {
+      const selected = this.summaryVersion(meetingId, id)
+      if (!selected || (this.notes(meetingId).enhanced ?? '') !== expected) return false
+      if (selected.preview) this.db.prepare('DELETE FROM summary_versions WHERE meeting_id = ? AND id = ?').run(meetingId, id)
+      this.setNotes(meetingId, { enhanced: selected.text, edited: selected.edited })
+      this.setWrittenWith(meetingId, selected.stamp)
+      return true
+    })
+  }
+
   /** edited: the person changed the enhanced notes since they were written */
   notes(meetingId: string): Notes {
     const r = this.db.prepare('SELECT mine, enhanced, edited FROM notes WHERE meeting_id = ?').get(meetingId) as Row | undefined
     return r ? { mine: String(r.mine), enhanced: r.enhanced == null ? null : String(r.enhanced), edited: Number(r.edited) === 1 } : { mine: '', enhanced: null, edited: false }
   }
-  setNotes(meetingId: string, patch: Partial<Notes>) {
+  setNotes(meetingId: string, patch: Partial<Notes>, autosave = false) {
     const cur = this.notes(meetingId)
     const mine = patch.mine ?? cur.mine
     const enhanced = patch.enhanced === undefined ? cur.enhanced : patch.enhanced
     const edited = patch.edited ?? cur.edited
-    this.db.prepare('INSERT INTO notes (meeting_id, mine, enhanced, edited) VALUES (?, ?, ?, ?) ON CONFLICT(meeting_id) DO UPDATE SET mine = excluded.mine, enhanced = excluded.enhanced, edited = excluded.edited')
+    const save = () => this.db.prepare('INSERT INTO notes (meeting_id, mine, enhanced, edited) VALUES (?, ?, ?, ?) ON CONFLICT(meeting_id) DO UPDATE SET mine = excluded.mine, enhanced = excluded.enhanced, edited = excluded.edited')
       .run(meetingId, mine, enhanced, edited ? 1 : 0)
+    // Archive on replacement, first edit of a generated summary or clearing text. Coalesce successive keystrokes.
+    const before = cur.enhanced
+    if (before?.trim() && before !== enhanced && (!autosave || !cur.edited || !enhanced?.trim())) {
+      this.writeAtomically(() => {
+        this.saveSummaryVersion(meetingId, before, cur.edited, this.writtenWith(meetingId), false)
+        save()
+      })
+    } else save()
   }
 
   /** Who was at the meeting when the enhanced notes were last written (null: not recorded) */
@@ -853,7 +978,7 @@ export class Store {
     const r = this.db.prepare('SELECT written_with FROM notes WHERE meeting_id = ?').get(meetingId) as Row | undefined
     return r?.written_with == null ? null : String(r.written_with)
   }
-  setWrittenWith(meetingId: string, people: string) {
+  setWrittenWith(meetingId: string, people: string | null) {
     this.db.prepare('UPDATE notes SET written_with = ? WHERE meeting_id = ?').run(people, meetingId)
   }
   attendeeNoticeDismissed(meetingId: string, people: string): boolean {
@@ -895,13 +1020,13 @@ export class Store {
   }
 
   /** Past meetings for the home screen, newest first, a page at a time: before is the last card of the page before */
-  meetingCards({ before, limit, folder, ids }: { ids?: string[]; before?: { at: number; id: string }; limit: number; /** only the meetings in this folder */ folder?: string }): MeetingCard[] {
+  meetingCards({ before, limit, folder, ids, searchable }: { ids?: string[]; searchable?: boolean; before?: { at: number; id: string }; limit: number; /** only the meetings in this folder */ folder?: string }): MeetingCard[] {
     const cols = `m.*, substr(n.enhanced, 1, 600) AS n_enhanced,
       (SELECT json_group_array(json_object('id', id, 'name', name, 'icon', icon, 'color', color)) FROM
         (SELECT f.id, f.name, f.icon, f.color FROM folders f JOIN folder_meetings fm ON fm.folder_id = f.id
           WHERE fm.meeting_id = m.id ORDER BY f.name COLLATE NOCASE, f.created_at)) AS card_folders`
     const from = `FROM meetings m LEFT JOIN notes n ON n.meeting_id = m.id${folder == null ? '' : ' JOIN folder_meetings sm ON sm.meeting_id = m.id AND sm.folder_id = ?'} WHERE m.trashed_at IS NULL
-      ${ids ? 'AND m.id IN (SELECT value FROM json_each(?))' : ''}`
+      ${searchable ? 'AND ' + publicMeeting('m.id') : ''} ${ids ? 'AND m.id IN (SELECT value FROM json_each(?))' : ''}`
     const sp = [...(folder == null ? [] : [folder]), ...(ids ? [JSON.stringify(ids)] : [])]
     const boundary = before ? `AND (${LIST_TIME}, m.id) < (?, ?)` : ''
     const rows = this.db.prepare(`SELECT ${cols} ${from} ${boundary} ORDER BY ${LIST_TIME} DESC, m.id DESC LIMIT ?`)
@@ -921,7 +1046,7 @@ export class Store {
   }
 
   searchPeople(): Person[] {
-    const rows = this.db.prepare('SELECT attendees FROM meetings WHERE trashed_at IS NULL ORDER BY started_at DESC, id DESC').all()
+    const rows = this.db.prepare(`SELECT attendees FROM meetings WHERE trashed_at IS NULL AND ${publicMeeting('id')} ORDER BY started_at DESC, id DESC`).all()
     const attendees = uniqueSearchPeople(rows.flatMap(r => JSON.parse(String(r.attendees)) as Person[]))
     return resolvePeople(this.db, attendees)
       .filter(p => p.name.trim() || p.email?.trim())
@@ -935,7 +1060,7 @@ export class Store {
   searchPage(q: string, limit: number, folder?: string, options: SearchOptions & Omit<MeetingSearch, 'text'> = {}, browse = false) {
     const folders = options.folders?.length ? options.folders : folder ? [folder] : []
     if (browse && !q.trim() && !options.people?.length && !options.companies?.length) {
-      const where = 'FROM meetings WHERE trashed_at IS NULL'
+      const where = `FROM meetings WHERE trashed_at IS NULL AND ${publicMeeting('id')}`
         + (folders.length ? ' AND id IN (SELECT meeting_id FROM folder_meetings WHERE folder_id IN (SELECT value FROM json_each(?)))' : '')
         + (options.date ? ` AND ${LIST_TIME} >= ? AND ${LIST_TIME} < ?` : '')
       const args = [...(folders.length ? [JSON.stringify(folders)] : []), ...(options.date ? [options.date.start, options.date.end] : [])]
@@ -955,7 +1080,7 @@ export class Store {
       ? { start: Math.max(options.date.start, parsed.date.start), end: Math.min(options.date.end, parsed.date.end) }
       : options.date ?? parsed.date
     if (!words.length && !date && !people.length && !options.companies?.length) return { hits: [], total: 0 }
-    const inScope = (col: string) => notTrashed(col)
+    const inScope = (col: string) => notTrashed(col) + ' AND ' + publicMeeting(col)
       + (!folders.length ? '' : ` AND ${col} IN (SELECT meeting_id FROM folder_meetings WHERE folder_id IN (SELECT value FROM json_each(?)))`)
       + (date ? ` AND ${col} IN (SELECT id FROM meetings WHERE ${LIST_TIME} >= ? AND ${LIST_TIME} < ?)` : '')
     const args = [...(folders.length ? [JSON.stringify(folders)] : []), ...(date ? [date.start, date.end] : [])]
@@ -1073,8 +1198,8 @@ export class Store {
   clearChat(meetingId: string) { this.db.prepare('DELETE FROM chat_turns WHERE meeting_id = ?').run(meetingId) }
 
   /** The chosen order, or alphabetical until the first reorder. */
-  folders(): Folder[] {
-    return (this.db.prepare(`SELECT ${FOLDER_COLS} FROM folders sp ORDER BY sp.position IS NULL, sp.position, sp.name COLLATE NOCASE, sp.created_at`).all() as Row[]).map(toFolder)
+  folders({ searchable = false } = {}): Folder[] {
+    return (this.db.prepare(`SELECT ${folderCols(searchable)} FROM folders sp ORDER BY sp.position IS NULL, sp.position, sp.name COLLATE NOCASE, sp.created_at`).all() as Row[]).map(toFolder)
   }
   reorderFolders(ids: string[]): boolean {
     const current = this.folders().map(f => f.id)
@@ -1110,7 +1235,7 @@ export class Store {
   folderMeetingChoices(folderId: string) {
     const rows = this.db.prepare(`SELECT m.id, m.title, ${LIST_TIME} AS list_time, fm.folder_id FROM meetings m
       LEFT JOIN folder_meetings fm ON fm.meeting_id = m.id AND fm.folder_id = ?
-      WHERE m.trashed_at IS NULL ORDER BY list_time DESC, m.id DESC`).all(folderId)
+      WHERE m.trashed_at IS NULL AND ${publicMeeting('m.id')} ORDER BY list_time DESC, m.id DESC`).all(folderId)
     return rows.map(row => ({ id: String(row.id), title: String(row.title), startedAt: Number(row.list_time), inFolder: row.folder_id != null }))
   }
   addMeetingsToFolder(folderId: string, ids: string[]): boolean {
@@ -1147,7 +1272,7 @@ export class Store {
   }
   /** The meetings in a folder, newest first: what a question about the whole folder would read */
   folderMeetingIds(folderId: string): string[] {
-    return (this.db.prepare('SELECT m.id FROM meetings m JOIN folder_meetings l ON l.meeting_id = m.id WHERE l.folder_id = ? AND m.trashed_at IS NULL ORDER BY m.started_at DESC, m.id DESC').all(folderId) as Row[]).map((r) => String(r.id))
+    return (this.db.prepare(`SELECT m.id FROM meetings m JOIN folder_meetings l ON l.meeting_id = m.id WHERE l.folder_id = ? AND m.trashed_at IS NULL AND ${publicMeeting('m.id')} ORDER BY m.started_at DESC, m.id DESC`).all(folderId) as Row[]).map((r) => String(r.id))
   }
 
   /** After a crash or quit mid-recording: those meetings are stopped, not still recording. */

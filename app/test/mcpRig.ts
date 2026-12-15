@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach } from 'vitest'
+import { put } from '../src/main/assistant/config'
+import { defaultAccess } from '../src/shared/access'
 import { openStore, type Store } from '../src/main/store'
 import { createMcp, type Mcp, type McpApp } from '../src/main/mcp/server'
 import type { CalEvent } from '../src/main/calendar'
@@ -18,7 +20,7 @@ const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'yogurt-mcp-')); dirs.p
 export const EVENT: CalEvent = { id: 'evt-9', title: 'Pricing sync', start: Date.parse('2026-11-21T15:00:00Z'), end: Date.parse('2026-11-21T15:30:00Z'),
   attendees: [{ name: 'Dana Smith', email: 'dana@acme.com' }], url: 'https://meet.example.com/abc', calendar: { id: 'c1', name: 'Work', source: 'iCloud' } }
 
-export function setup(o: { enabled?: boolean; changes?: boolean; platform?: string; app?: Partial<McpApp> } = {}) {
+export function setup(o: { access?: 'defaults' | 'full'; enabled?: boolean; changes?: boolean; platform?: string; app?: Partial<McpApp> } = {}) {
   const dir = tmp()
   const store = openStore(join(dir, 'yogurt.db')); stores.push(store)
   const base = { endedAt: null, eventId: null, app: 'Zoom', state: 'done' as const }
@@ -75,6 +77,8 @@ export function setup(o: { enabled?: boolean; changes?: boolean; platform?: stri
     setSummaryLanguage: rec('setSummaryLanguage', () => true),
     ...o.app,
   }
+  // Existing behavior tests exercise the opt-in permissions, using the same server as the app.
+  if (o.access !== 'defaults') put(store.db, 'access', { ...defaultAccess, emails: true, audio: true, live: true, trash: true })
   const mcp = createMcp({
     store, enabled: () => on, changesEnabled: () => changes, me: () => 'Sam Rivera', version: '0.1.0', platform: o.platform, app, log: (l) => logs.push(l),
     audio: async (id) => id === older.id ? [{ track: 'me', path: join(audioDir, 'me.m4a') }, { track: 'them', path: join(audioDir, 'them.m4a') }] : [],

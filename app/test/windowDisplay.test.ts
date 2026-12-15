@@ -94,3 +94,22 @@ it('leaves a hidden window alone until it is reopened and removes observers when
   expect(screen.eventNames()).toEqual([])
   expect(power.eventNames()).toEqual([])
 })
+
+it('recovers a minimized fullscreen window to the primary display after leaving fullscreen', async () => {
+  const { recoverWindow } = await import('../src/main/windowState')
+  const { win, screen } = setup()
+  const recovering = Object.assign(win, {
+    restore: vi.fn(() => win.isMinimized.mockReturnValue(false)),
+    setFullScreen: vi.fn(), isMaximized: () => true, unmaximize: vi.fn(),
+  })
+  win.isMinimized.mockReturnValue(true)
+  win.isFullScreen.mockReturnValue(true)
+  recoverWindow(recovering as unknown as BrowserWindow, screen as unknown as Screen)
+  expect(recovering.restore).toHaveBeenCalledOnce()
+  expect(recovering.setFullScreen).toHaveBeenCalledWith(false)
+  expect(win.setBounds).not.toHaveBeenCalled()
+  win.isFullScreen.mockReturnValue(false)
+  win.emit('leave-full-screen')
+  expect(recovering.unmaximize).toHaveBeenCalledOnce()
+  expect(win.getBounds()).toEqual({ x: 170, y: 103, width: 1100, height: 760 })
+})

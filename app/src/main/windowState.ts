@@ -65,6 +65,22 @@ export function mainWindowOptions(saved: WindowState | null, screen: Screen) {
   return { ...place, minWidth: Math.min(defaults.minWidth, place.width), minHeight: Math.min(defaults.minHeight, place.height) }
 }
 
+/** Explicit Window menu command. macOS ignores bounds changes until fullscreen exit completes. */
+export function recoverWindow(win: BrowserWindow, screen: Screen) {
+  if (win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  if (win.isFullScreen()) {
+    win.once('leave-full-screen', () => recoverWindow(win, screen))
+    win.setFullScreen(false)
+    return
+  }
+  const { x, y, width, height, minWidth, minHeight } = mainWindowOptions(null, screen)
+  if (x === undefined || y === undefined) return
+  if (win.isMaximized()) win.unmaximize()
+  win.setMinimumSize(minWidth, minHeight)
+  win.setBounds({ x, y, width, height })
+}
+
 /** Display changes arrive in bursts. Read the final layout without un-hiding the app or taking focus. */
 export function watchWindowDisplay(win: BrowserWindow, screen: Screen, power: PowerMonitor) {
   const fit = () => {

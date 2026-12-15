@@ -1,0 +1,4 @@
+.app-modal[data-testid=publish-preview] { width:min(540px,calc(100vw - 40px)); }
+.publish-copy { padding:0 20px 14px; font-size:13px; overflow-wrap:anywhere; user-select:text; }
+.publish-copy pre { overflow:auto; max-height:40vh; margin:10px 0; padding:12px; background:var(--bg); border:1px solid var(--line); border-radius:8px; white-space:pre-wrap; font-size:12px; line-height:1.55; }
+.publish-copy p { color:var(--muted); line-height:1.5; }

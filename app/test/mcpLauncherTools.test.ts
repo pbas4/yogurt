@@ -10,7 +10,7 @@ import { setup } from './mcpRig'
  */
 it("the npm launcher's copy of the tool list is the app's", async () => {
   const said = async (platform: string) => {
-    const { mcp } = setup({ platform })
+    const { mcp } = setup({ platform, changes: true })
     const ask = async (method: string, params: object = {}) => (await mcp.handle({ jsonrpc: '2.0', id: 1, method, params }) as { result: Record<string, unknown> }).result
     const { instructions, protocolVersion } = await ask('initialize')
     // the versions the app speaks: it says back the ones it knows, and its newest for any other

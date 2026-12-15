@@ -24,13 +24,14 @@ try {
   assert.ok(alive(), 'Packaged app exited during startup')
   const db = new DatabaseSync(dbFile, { readOnly: true })
   try {
-    for (const table of ['saved_people', 'summary_templates', 'meeting_templates']) {
+    for (const table of ['saved_people', 'summary_templates', 'meeting_templates', 'automatic_templates',
+      'private_meetings', 'summary_versions', 'meeting_bookmarks', 'assistant_config', 'assistant_profiles', 'assistant_cache', 'assistant_tracked']) {
       assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table), table)
     }
   } finally { db.close() }
   const log = readFileSync(join(profile, 'logs/main.log'), 'utf8')
   assert.doesNotMatch(log, /uncaught exception|unhandled rejection|renderer error/i)
-  console.log('Packaged app started with an isolated profile and all three personal tables.')
+  console.log('Packaged app started with an isolated profile and the personal meeting and assistant tables.')
 } finally {
   if (alive()) child.kill('SIGTERM')
   const timeout = setTimeout(() => child.kill('SIGKILL'), 4000)

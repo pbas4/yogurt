@@ -1,4 +1,6 @@
+import { aliases } from '../shared/assistant'
 import { randomUUID } from 'node:crypto'
+import { publicMeeting } from './privateMeetings'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Person, Store } from './store'
 import type { AttendeeSuggestion, DirectoryProblem, SavedPerson } from '../shared/types'
@@ -36,7 +38,7 @@ export function removePerson(db: DatabaseSync, id: unknown): boolean {
 /** Read the final list after call names settle. A later manual addition only contributes the new rows. */
 export function saveMeetingPeople(store: Store, id: string, ownNames: string[], previous: Person[] = []): number {
   const meeting = store.meeting(id)
-  if (!meeting || meeting.trashedAt != null || meeting.endedAt == null || meeting.endedAt < meeting.startedAt
+  if (!meeting || meeting.private || meeting.trashedAt != null || meeting.endedAt == null || meeting.endedAt < meeting.startedAt
     || meeting.endedAt > Date.now() || (meeting.state !== 'stopped' && meeting.state !== 'done')) return 0
   const before = new Set(previous.map(searchPersonKey))
   const added = meeting.attendees.filter(p => !before.has(searchPersonKey(p)) && !isRoom(p))
@@ -46,6 +48,7 @@ export function saveMeetingPeople(store: Store, id: string, ownNames: string[], 
   if (meeting.ownEmail) own.add(meeting.ownEmail)
   const self = new Set(ownNames.map(norm).filter(Boolean))
   const contacts = savedPeople(store.db)
+  const alternate = new Set(store.db.prepare('SELECT data FROM assistant_profiles').all().flatMap(r=>aliases(JSON.parse(String(r.data)).aliases)))
   const names = new Set(contacts.map(p => norm(p.name)))
   const bare = new Set(contacts.filter(p => !p.email).map(p => norm(p.name)))
   let count = 0
@@ -54,6 +57,7 @@ export function saveMeetingPeople(store: Store, id: string, ownNames: string[], 
   for (const p of added.sort((a, b) => Number(!!b.email) - Number(!!a.email))) {
     const name = norm(p.name), email = normalizedEmail(p.email)
     if (email ? own.has(email) || (!own.size && self.has(name)) : self.has(name) || own.has(name)) continue
+    if (alternate.has(email || name.toLowerCase())) continue
     if (email ? bare.has(name) : names.has(name)) continue
     const result = savePerson(store.db, null, p)
     if (!result) count++
@@ -74,6 +78,17 @@ export function rememberPeople(db: DatabaseSync, people: Person[], at = Date.now
     put.run(email, JSON.stringify(names), at, at)
   }
 }
+/** Recompute the names learned for these addresses, without changing the person's explicit overrides. */
+export function refreshVisibleNames(db: DatabaseSync, attendees: Person[]) {
+  const names = new Map(attendees.flatMap(p => p.email ? [[personEmail(p.email), new Set<string>()] as const] : []))
+  if (!names.size) return
+  for (const row of db.prepare(`SELECT attendees FROM meetings WHERE ${publicMeeting('id')} ORDER BY started_at, id`).iterate()) {
+    for (const p of JSON.parse(String(row.attendees)) as Person[]) if (p.email && p.name) names.get(personEmail(p.email))?.add(p.name)
+  }
+  const update = db.prepare('UPDATE people SET seen_names = ? WHERE email = ?')
+  for (const [email, seen] of names) update.run(JSON.stringify([...seen]), email)
+}
+
 export function resolvePeople(db: DatabaseSync, people: Person[]): Person[] {
   const get = db.prepare('SELECT * FROM people WHERE email = ?')
   return people.map(p => {
@@ -115,7 +130,7 @@ export function attendeeHistory(store: Store, id: string): AttendeeSuggestion[] 
   // In manual-summary mode a finished call stays stopped. Live transcription clears its
   // pending flag, while transcription from a saved recording also sets its state to done.
   const rows = store.db.prepare(`SELECT id, event_id, title, event_title FROM meetings
-    WHERE id <> ? AND trashed_at IS NULL AND started_at < ? AND ended_at BETWEEN started_at AND ?
+    WHERE id <> ? AND trashed_at IS NULL AND ${publicMeeting('id')} AND started_at < ? AND ended_at BETWEEN started_at AND ?
       AND (state = 'done' OR (state = 'stopped' AND summary_manual = 1 AND transcription_pending = 0
         AND (transcription_state IS NULL OR transcription_state = 'done')))
       AND coalesce(event_started_at, started_at) < ? AND coalesce(event_ended_at, ended_at) <= ?
@@ -149,7 +164,7 @@ export function attendeeHistory(store: Store, id: string): AttendeeSuggestion[] 
 
 /** The same search identity drives the meeting count and the meetings opened for that person. */
 export function searchPeopleIndex(db: DatabaseSync) {
-  const rows = db.prepare('SELECT attendees FROM meetings WHERE trashed_at IS NULL ORDER BY started_at DESC, id DESC').all()
+  const rows = db.prepare(`SELECT attendees FROM meetings WHERE trashed_at IS NULL AND ${publicMeeting('id')} ORDER BY started_at DESC, id DESC`).all()
   const meetings = rows.map(row => (JSON.parse(String(row.attendees)) as Person[]).filter(p => !isRoom(p)))
   return indexMeetingPeople(db, meetings)
 }
@@ -185,7 +200,7 @@ function indexMeetingPeople(db: DatabaseSync, meetings: Person[][]) {
 export function backfillPeople(db: DatabaseSync) {
   db.exec('SAVEPOINT people_backfill')
   try {
-    for (const row of db.prepare('SELECT id, attendees, started_at FROM meetings ORDER BY started_at, id').all()) {
+    for (const row of db.prepare(`SELECT id, attendees, started_at FROM meetings WHERE ${publicMeeting('id')} ORDER BY started_at, id`).all()) {
       const people = JSON.parse(String(row.attendees)) as Person[]
       rememberPeople(db, people, Number(row.started_at))
       // Convert only a matching old baseline; a real membership change must keep its existing hint.

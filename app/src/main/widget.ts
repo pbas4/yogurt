@@ -202,17 +202,26 @@ export function createWidget(d: { open(meetingId: string): void; stop(meetingId:
     retired = undefined
   }
 
+  let healthTimer: ReturnType<typeof setInterval> | undefined
   onMeetingStart((m) => {
     if (win && model.view(Date.now())?.kind === 'captured') close()
     speech = silentSpeech
     floors.me.length = floors.them.length = 0
     notifyOnChange = false; notice = null; stopPressed = false
-    model.start({ id: m.id, title: m.title, transcriptionDeferred: m.transcriptionDeferred, transcriptionManual: m.transcriptionState === 'manual', startedAt: m.resume ? m.resume.startedAt - m.resume.capturedMs : m.startedAt })
+    model.start({ id: m.id, title: m.title, app: m.app, transcriptionDeferred: m.transcriptionDeferred, transcriptionManual: m.transcriptionState === 'manual', startedAt: m.resume ? m.resume.startedAt - m.resume.capturedMs : m.startedAt })
+    // Also notice a stopped meter stream. Only broadcast changes, never steady-state ticks.
+    clearInterval(healthTimer)
+    let previous = model.view(Date.now())?.note
+    healthTimer = setInterval(() => {
+      const current = model.view(Date.now())?.note
+      if (!isDeepStrictEqual(previous, current)) { previous = current; push() }
+    }, 1000)
     open(); push()
   })
   onMeetingStop((m: Meeting) => {
     if (model.meetingId !== m.id || model.view(Date.now())?.kind !== 'recording') return
     // The following change event reports whether the stopped metadata was saved.
+    clearInterval(healthTimer)
     model.stop(Date.now())
     notifyOnChange = true
     stoppedHere = stopPressed || d.foreground(); stopPressed = false
@@ -227,6 +236,7 @@ export function createWidget(d: { open(meetingId: string): void; stop(meetingId:
   onMeetingChange((m: Meeting) => {
     if (model.meetingId !== m.id) return
     model.retitle(m.title)
+    if (m.app) model.bindCall(m.app)
     model.stopSavePending(stopSavePending(m.id))
     const view = model.view(Date.now())
     if (notifyOnChange && view?.kind === 'captured') {
@@ -249,11 +259,12 @@ export function createWidget(d: { open(meetingId: string): void; stop(meetingId:
   onRecordingEvent((e) => {
     if (!model.meetingId) return
     if (e.t === 'level') {
+      model.level(e)
       speech = recordingSpeech(speech, e, floors, micIsOff(model.micState), performance.timeOrigin + performance.now())
       broadcast('widget:level', { me: e.me, them: e.them, speech })
     } else if (e.t === 'mic-state' && e.meetingId === model.meetingId) {
       if (micIsOff(model.micState) !== micIsOff(e.state)) speech = silentSpeech
-      model.micState = e.state
+      model.micChanged(e.state)
       push()
     } else if (e.t === 'paused' && e.meetingId === model.meetingId) { model.pause(e.paused, e.at); push() }
     else if (e.t === 'warn') {

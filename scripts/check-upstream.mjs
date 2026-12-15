@@ -62,7 +62,37 @@ async function github(path, body) {
   return res.json()
 }
 
+const proposals = [
+  [94, 'App authentication'], [95, 'Retention'], [281, 'Consecutive calls'],
+  [311, 'Mic warnings'], [133, 'Model providers'], [326, 'Settings sync'],
+]
+
+export async function watchProposals(get = github) {
+  const rows = ['### Watched Yogurt proposals']
+  for (const [id, label] of proposals) {
+    const url = 'https://github.com/' + upstream + '/pull/' + id
+    let state = 'unavailable'
+    try {
+      const pr = await get(upstream + '/pulls/' + id)
+      if (pr.merged_at) state = 'merged'
+      else if (['open', 'closed'].includes(pr.state)) state = pr.state
+    } catch { /* Report the other proposals even if one cannot be read. */ }
+    rows.push('- [#' + id + ' ' + label + '](' + url + ') — ' + state)
+  }
+  return rows.join('\n')
+}
+
+function report(message) {
+  console.log(message)
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + '\n\n')
+}
+
 if (import.meta.main) {
+  // A release fetch or comparison failure should not hide proposal status.
+  report(await watchProposals())
+}
+
+if (import.meta.main && !process.argv.includes('--proposals-only')) {
   const dryRun = !process.argv.includes('--prepare')
   const repo = process.env.GITHUB_REPOSITORY
   const base = process.env.BASE_BRANCH
@@ -82,6 +112,5 @@ if (import.meta.main) {
     pulls: head => github(repo + '/pulls?' + new URLSearchParams({ state: 'all', base, head: repo.split('/')[0] + ':' + head })),
     open: async pr => (await github(repo + '/pulls', pr)).html_url,
   })
-  console.log(message)
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + '\n')
+  report(message)
 }

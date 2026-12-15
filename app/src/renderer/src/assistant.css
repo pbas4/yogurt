@@ -1,0 +1,195 @@
+.ya-scroll {
+  height: 100%;
+  padding-top: 52px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.ya,
+.ya-access {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ya {
+  max-width: 820px;
+  padding: 24px clamp(20px, 5cqw, 52px) 90px;
+  margin: 0 auto;
+}
+.ya-access {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.ya h1 {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.7px;
+  margin: 0 0 15px;
+}
+.ya h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  margin: 24px 0 5px;
+}
+.ya h3,
+.ya-access h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 0 5px;
+}
+.ya p,
+.ya-access p {
+  color: var(--muted);
+  margin: 7px 0;
+}
+.ya nav,
+.ya-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ya nav {
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 18px;
+}
+.ya nav button {
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 28px;
+  padding: 0 9px;
+  color: var(--muted);
+}
+.ya nav button:hover,
+.ya-box,
+.ya-blank {
+  background: var(--card);
+}
+.ya nav button[aria-current] {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--accent);
+}
+.ya-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 10px 16px;
+  margin: 14px 0;
+}
+.ya-access .ya-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr));
+}
+.ya-box,
+.ya-blank {
+  border-radius: 12px;
+  padding: 18px;
+  margin: 14px 0;
+}
+.ya-blank {
+  padding: 38px;
+  text-align: center;
+  color: var(--muted);
+}
+.ya-row {
+  border-top: 1px solid var(--line);
+  padding: 17px 0;
+}
+.ya-line > h3,
+.ya-line > .ya-link {
+  margin: 0 auto 0 0;
+  flex: 1 1 175px;
+}
+.ya :is(input:not([type='checkbox']), select, textarea),
+.ya-access input:not([type='checkbox']) {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 9px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+}
+.ya :is(label, .ya-controls) > :is(input:not([type='checkbox']), select, textarea),
+.ya-access label > input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+}
+.ya-controls {
+  margin: 14px 0;
+}
+.ya .ya-controls input[type='search'] {
+  flex: 1 1 130px;
+}
+.ya .ya-controls select {
+  width: auto;
+  max-width: 50%;
+}
+.ya :is(summary, button, input[type='checkbox']),
+.ya-access :is(summary, input[type='checkbox']) {
+  cursor: pointer;
+}
+.ya button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ya label,
+.ya-access label {
+  display: block;
+  font-size: 13px;
+  min-width: 0;
+}
+.ya input[type='checkbox'],
+.ya-access input[type='checkbox'] {
+  appearance: auto;
+  vertical-align: middle;
+  accent-color: var(--accent);
+  margin-right: 7px;
+}
+.ya details,
+.ya-access details {
+  margin: 12px 0;
+}
+.ya summary,
+.ya-access summary {
+  font-weight: 550;
+}
+.ya .ya-link {
+  display: block;
+  text-align: start;
+  font-size: 13px;
+  color: var(--accent);
+  margin-top: 5px;
+}
+.ya .ya-link:hover {
+  text-decoration: underline;
+}
+.ya blockquote {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 12px;
+  margin: 9px 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+.ya .ya-badge {
+  display: inline-block;
+  font-size: 12px;
+  margin: 6px 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--card);
+}
+.ya .ya-notice {
+  color: var(--accent);
+}
+.ya [role='alert'] {
+  color: var(--danger, #b84020);
+}

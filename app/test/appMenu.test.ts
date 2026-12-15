@@ -211,3 +211,10 @@ describe('Hide Yogurt (Command+H) while the recording pill would float over othe
     ;(item.click as () => void)(); expect(hide).toHaveBeenCalled()
   })
 })
+
+it('offers window recovery in the Mac Window menu, even when the main window is hidden', () => {
+  const recover = vi.fn()
+  installAppMenu(() => undefined, vi.fn(), 'darwin', undefined, undefined, recover)
+  const items = state.templates.at(-1)!.flatMap(item => Array.isArray(item.submenu) ? item.submenu : [])
+  expect(items.find(item => item.id === 'recover-window')).toMatchObject({ accelerator: 'Command+Option+0', click: recover })
+})

@@ -46,14 +46,14 @@ const unique = (xs: string[]) => {
 }
 
 /** A title from the calendar or the person is kept; one made from the transcript may have the misheard word in it */
-export function meetingWords(m: Pick<Meeting, 'title' | 'titleSource' | 'attendees'>, lines: ReadonlyArray<{ speaker?: string | null }> = []): MeetingWords {
+export function meetingWords(m: Pick<Meeting, 'title' | 'titleSource' | 'attendees' | 'projectWords'>, lines: ReadonlyArray<{ speaker?: string | null }> = []): MeetingWords {
   // the names the call app showed talking are people in it too, whether or not they were invited
   const heard = lines.map((l) => l.speaker ?? '').filter((s) => s && s !== 'me' && looksLikeName(s))
   const names = unique([...m.attendees.map((a) => a.name).filter((n) => !n.includes('@')), ownerName(), ...heard])
   const emails = [...m.attendees.map((a) => a.email ?? (a.name.includes('@') ? a.name : '')), ...ownEmails]
   const companies = unique(emails.filter(Boolean).map((e) => companyOf(e) ?? ''))
   const title = m.titleSource === 'calendar' || m.titleSource === 'user' ? m.title.trim() : ''
-  const jargon = unique(jargonOf())
+  const jargon = unique([...(m.projectWords ?? []), ...jargonOf()])
   return { title, names, companies, ...(jargon.length ? { jargon } : {}) }
 }
 

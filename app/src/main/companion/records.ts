@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Store } from '../store'
+import { isPrivate, publicMeeting } from '../privateMeetings'
 import { renameMeeting } from '../meeting'
 import { moveToTrash } from '../trash'
 import { FROM_IPHONE } from '../../shared/companion'
@@ -45,6 +46,7 @@ export { FROM_IPHONE }
 export const notesHash = (text: string) => createHash('sha256').update(text.normalize('NFC'), 'utf8').digest('hex')
 
 function record(store: Store, entity: Entity, id: string): object | undefined {
+  if ((entity === 'meeting' || entity === 'segments' || entity === 'notes') && isPrivate(store.db, id)) return undefined
   switch (entity) {
     case 'meeting': {
       const m = store.meeting(id)
@@ -68,7 +70,7 @@ function record(store: Store, entity: Entity, id: string): object | undefined {
     }
     case 'folderMembers':
       if (!store.folder(id)) return undefined
-      return { folderId: id, meetingIds: (store.db.prepare('SELECT meeting_id FROM folder_meetings WHERE folder_id = ? ORDER BY added_at, meeting_id').all(id)).map((r) => String(r.meeting_id)) }
+      return { folderId: id, meetingIds: (store.db.prepare(`SELECT meeting_id FROM folder_meetings WHERE folder_id = ? AND ${publicMeeting('meeting_id')} ORDER BY added_at, meeting_id`).all(id)).map((r) => String(r.meeting_id)) }
     case 'people': {
       const p = store.db.prepare('SELECT email, display_name FROM people WHERE email = ?').get(id)
       return p && { email: String(p.email), displayName: p.display_name == null ? null : String(p.display_name) }
@@ -89,9 +91,15 @@ export function changesSince(store: Store, since: number, limit: number): { chan
   const epoch = String(store.db.prepare("SELECT value FROM companion_meta WHERE key = 'epoch'").get()?.value)
   const rows = store.db.prepare('SELECT seq, entity, entity_id FROM companion_changes WHERE seq > ? ORDER BY seq LIMIT ?').all(since, max + 1)
   const changes: Change[] = []
+  // People are keyed by email: even a tombstone would expose a private attendee.
+  const people = rows.some(r => r.entity === 'people') && store.db.prepare('SELECT 1 FROM private_meetings LIMIT 1').get()
+    ? new Set(store.db.prepare(`SELECT lower(trim(json_extract(a.value, '$.email'))) AS email
+      FROM meetings m, json_each(m.attendees) a WHERE ${publicMeeting('m.id')}`).all().map(row => row.email))
+    : undefined
   let cursor = since, bytes = 0
   for (const r of rows.slice(0, max)) {
     const entity = String(r.entity) as Entity, id = String(r.entity_id)
+    if (entity === 'people' && people && !people.has(id)) { cursor = Number(r.seq); continue }
     const rec = record(store, entity, id)
     const change: Change = rec ? { entity, id, record: rec } : { entity, id, deleted: true }
     const size = Buffer.byteLength(JSON.stringify(change))
@@ -104,7 +112,7 @@ export function changesSince(store: Store, since: number, limit: number): { chan
 /** An edit from the phone, through the same functions the desktop's own UI uses. Throws 'gone', 'recording' or 'bad-op'. */
 export function applyOp(store: Store, op: Op, deps: OpDeps): { applied: true; merged?: true } {
   const meeting = store.meeting(op.meetingId)
-  if (!meeting) throw new Error('gone')
+  if (!meeting || meeting.private) throw new Error('gone')
   switch (op.kind) {
     case 'setMine': {
       if (typeof op.text !== 'string') throw new Error('bad-op')

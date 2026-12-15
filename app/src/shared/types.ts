@@ -38,6 +38,10 @@ export type MeetingCard = StoredMeetingCard & { paused?: true; summaryStatus?: N
 
 /** What the window sees of the app: window.yogurt (the preload bridge, contextIsolation on) */
 export type YogurtApi = {
+  assistant(cmd:import('./assistant').AssistantCommand):Promise<import('./assistant').AssistantState>
+  onDigest(cb:()=>void):()=>void
+  meetingEdits: import('./meetingEdits').MeetingEditsApi
+  publish: import('./publish').PublishApi
   reportRendererError(report: RendererError): void
   platform: NodeJS.Platform
   /** the computer the screens are for: the real one, or in fake mode the one YOGURT_FAKE_PLATFORM pretends to be (shortcut keys follow it) */
@@ -97,6 +101,7 @@ export type YogurtApi = {
     /** consumes the initial recording reminder once, never on Resume */
     takeRecordingReminder(): Promise<string | null>
     get(id: string): Promise<MeetingView | undefined>
+    setPrivate(id: string, value: boolean): Promise<'saved' | 'link-live' | 'failed'>
     /** past and current meetings for home, newest first, a page at a time (before: the last card already shown) */
     cards(o: { before?: { at: number; id: string }; limit: number; /** only the meetings in this folder */ folder?: string }): Promise<MeetingCard[]>
     /** creates a written note without starting the microphone */
@@ -164,8 +169,16 @@ export type YogurtApi = {
     remove(id: string): Promise<TemplateChoices>
     onChange(cb: () => void): () => void
   }
+  bookmarks: {
+    list(meetingId: string): Promise<MeetingBookmark[]>
+    add(meetingId: string): Promise<MeetingBookmark | undefined>
+    update(meetingId: string, bookmarkId: number, label: string | null): Promise<boolean>
+  }
   /** the person's own notes and the enhanced notes written after the meeting (Markdown) */
   notes: {
+    versions(meetingId: string): Promise<SummaryVersion[]>
+    version(meetingId: string, versionId: number): Promise<string | undefined>
+    applyVersion(meetingId: string, versionId: number, expected: string): Promise<boolean>
     get(meetingId: string): Promise<NoteView>
     /** saves what the person typed (sent without waiting, so a closing window still gets it out) */
     setMine(meetingId: string, md: string, revision: number): Promise<NoteSaveResult>
@@ -575,7 +588,11 @@ export type AutoExportState = { on: boolean; folder: string | null; failed: bool
 export type NoteStatus = 'idle' | 'waiting' | 'writing' | 'done' | 'failed' | 'empty' | 'stopped'
 export type NoteSide = 'mine' | 'enhanced'
 export type NoteSaveResult = { revision: number; status: 'saved' | 'failed'; retained?: boolean; reason?: 'too-long' }
+export type MeetingBookmark = { id: number; ms: number; label: string }
+export type SummaryVersion = { id: number; at: number; edited: boolean; preview: boolean }
 export type NoteView = {
+  /** One-shot request to compare a just-generated alternative with the saved summary. */
+  previewId?: number
   meetingId: string; mine: string; enhanced: string | null; edited: boolean; status: NoteStatus; draft: string
   /** a long meeting is read in parts before the notes are written: which one */
   part?: { part: number; of: number }

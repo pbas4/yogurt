@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkRelease, forkName } from './check-upstream.mjs'
+import { checkRelease, forkName, watchProposals } from './check-upstream.mjs'
 
 const repo = 'example/yogurt'
 const revision = 'ab'.repeat(20)
@@ -65,4 +65,19 @@ test('provides a manual comparison when Actions may not create PRs', async () =>
   assert.match(await run(), /example\/yogurt\/compare\/main\.\.\.feature\/upstream-v0\.3\.121/)
   assert.deepEqual(calls, [])
   await assert.rejects(run({ open: async () => { throw Error('offline') } }), /offline/)
+})
+
+test('reports selected upstream proposals independently of one unavailable proposal', async () => {
+  const ids = []
+  const result = await watchProposals(async path => {
+    const id = Number(path.split('/').pop())
+    ids.push(id)
+    if (id === 311) throw Error('unavailable')
+    return { merged_at: id === 94 ? '2026-03-01' : null, state: id === 95 ? 'closed' : 'open' }
+  })
+  assert.deepEqual(ids, [94, 95, 281, 311, 133, 326])
+  assert.match(result, /94.*merged/i)
+  assert.match(result, /95.*closed/i)
+  assert.match(result, /311.*unavailable/i)
+  assert.match(result, /326.*open/i)
 })

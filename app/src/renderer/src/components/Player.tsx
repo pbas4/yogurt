@@ -10,7 +10,7 @@ import { Swap } from './Swap'
 import { recordingDeletedToast } from './TrashToast'
 
 type Track = 'me' | 'them'
-export type PlayerHandle = { playFrom: (ms: number) => void }
+export type PlayerHandle = { playFrom: (ms: number) => void; seekTo: (ms: number) => void }
 const RATES = [1, 1.5, 2]
 /** a track further than this from the other is put back in step */
 const DRIFT_S = 0.08
@@ -36,7 +36,7 @@ function MeetingPlayer({ id, tracks, openTranscript, ref, onTime, onPlaying, onB
   /** tracks that could not be read: dropped, and the other plays on */
   const [broken, setBroken] = useState<Track[]>([])
   const restoring = useRef(new Set<Track>())
-  const pendingPlayFrom = useRef<number | undefined>(undefined)
+  const pending = useRef<{ ms: number; play: boolean } | undefined>(undefined)
   const shown = tracks.filter((tr) => !broken.includes(tr))
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
@@ -82,13 +82,15 @@ function MeetingPlayer({ id, tracks, openTranscript, ref, onTime, onPlaying, onB
   }
   const pause = () => { for (const a of all()) a.pause() }
 
-  const playFrom = (ms: number) => {
-    if (all().some(a => a.readyState === 0)) { pendingPlayFrom.current = ms; return }
-    pendingPlayFrom.current = undefined
-    seek(Math.max(0, ms / 1000 - 1)); play()
+  const jump = (ms: number, autoplay: boolean) => {
+    if (all().some(a => a.readyState === 0)) { pending.current = { ms, play: autoplay }; return }
+    pending.current = undefined
+    seek(Math.max(0, ms / 1000 - (autoplay ? 1 : 0)))
+    if (autoplay) play()
   }
-  useImperativeHandle(ref, () => ({ playFrom }))
-  useEffect(() => { if (pendingPlayFrom.current !== undefined) playFrom(pendingPlayFrom.current) }, [broken])
+  const ready = () => { if (pending.current) jump(pending.current.ms, pending.current.play) }
+  useImperativeHandle(ref, () => ({ playFrom: ms => jump(ms, true), seekTo: ms => jump(ms, false) }))
+  useEffect(ready, [broken])
 
   useEffect(() => { for (const a of all()) a.playbackRate = rate }, [rate])
   useEffect(() => { setBroken([]); setPlaying(false); setTime(0); setDuration(0); touched.current = false }, [id])
@@ -150,7 +152,7 @@ function MeetingPlayer({ id, tracks, openTranscript, ref, onTime, onPlaying, onB
               if (other) start(track)
             }
             setDuration(Math.max(0, ...all().map(lenOf)))
-            if (pendingPlayFrom.current !== undefined) playFrom(pendingPlayFrom.current)
+            ready()
           }}
           onTimeUpdate={(e) => tick(e.currentTarget)}
           onPlay={changed} onPause={changed}
