@@ -16,9 +16,8 @@ export type Rule = typeof blankRule
 export const blankProfile = { team: '', role: '', aliases: '', notes: '' }
 export type Profile = typeof blankProfile
 export type Contact = SavedPerson & Profile
-export const states = ['Review', 'Open', 'Waiting', 'Done', 'Dismissed'] as const
 export const decisions = ['Proposed', 'Recorded', 'Superseded', 'Dismissed'] as const
-export type Status = (typeof states)[number] | (typeof decisions)[number]
+export type Status = 'Review' | (typeof decisions)[number]
 export type Evidence = {
   id: string
   title: string
@@ -79,14 +78,12 @@ export function nextWeek(at: number, offset = 1) {
   return d.setDate(d.getDate() + offset * 7)
 }
 const unique = (values: string[]) => [...new Set(values)]
-export const ongoing = (a: Item) => a.kind === 'action' && (a.status === 'Open' || a.status === 'Waiting')
 export const forMeeting = (items: Item[], id: string) => items.filter((i) => i.sources.some((s) => s.id === id))
 export function digest(meetings: Recap[], items: Item[], at: number) {
   const start = monday(at),
     end = nextWeek(start)
   const week = meetings.filter((m) => m.startedAt >= start && m.startedAt < end)
   const related = items.filter((i) => i.sources.some((s) => week.some((m) => m.id === s.id)))
-  const outstanding = items.filter((i) => ongoing(i) && i.sources.some((s) => s.startedAt < end))
   const repeated = week.flatMap((m) => unique([...m.questions, ...m.blockers].map(clean)))
   const group = (label: string, values: string[]) => [
     '',
@@ -117,10 +114,6 @@ export function digest(meetings: Recap[], items: Item[], at: number) {
       related.filter((i) => i.status === 'Recorded').map((i) => i.text),
     ),
     ...group(
-      'Outstanding commitments · current status',
-      outstanding.map((i) => i.text + (i.due ? ' · ' + i.due : '')),
-    ),
-    ...group(
       'Needs review',
       related.filter((i) => i.status === 'Review').map((i) => i.text),
     ),
@@ -131,15 +124,6 @@ export function digest(meetings: Recap[], items: Item[], at: number) {
     ...group(
       'Repeated open topics',
       repeated.filter((v, i) => repeated.indexOf(v) !== i),
-    ),
-    ...group(
-      'Suggested priorities',
-      outstanding
-        .slice()
-        .sort((a, b) => (a.due || 'z').localeCompare(b.due || 'z'))
-        .slice(0, 5)
-        .map((i) => 'Follow up on ' + i.text)
-        .concat(week.flatMap((m) => m.questions).slice(0, 3)),
     ),
   ].join('\n')
 }

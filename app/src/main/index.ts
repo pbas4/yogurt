@@ -1453,7 +1453,7 @@ app.whenReady().then(() => {
     previouslyImported: () => !!store.db.prepare("SELECT 1 FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*' LIMIT 1").get(),
   })
   hookAssistant(store,()=>win,me)
-  hookPublish(store, () => win, me, openExternally)
+  hookPublish(store, () => win, me)
   void hookMcp({
     store, profile: userDataDir(), me, version: app.getVersion(),
     enabled: () => !!loadSettings(settingsFile).aiApps, setEnabled: (on) => { updateSettings(settingsFile, { aiApps: on || undefined }) },

@@ -1,6 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join, isAbsolute, dirname, basename, parse } from 'node:path'
-import { lstatSync, realpathSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, renameSync, linkSync } from 'node:fs'
+import {
+  lstatSync,
+  realpathSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  renameSync,
+  linkSync,
+} from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { clean, aliases, matches, type Contact } from '../../shared/assistant'
 import type { Person } from '../store'
@@ -32,14 +41,15 @@ function folder(root: string, dir: string, create = false) {
 }
 
 type Note = { file: string; text: string }
-async function* notes(root: string, dir: string): AsyncGenerator<Note> {
+export async function* notes(root: string, dir: string): AsyncGenerator<Note> {
   const base = folder(root, dir)
   if (!base) return
   for (const entry of await readdir(base, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue
+    if (entry.isSymbolicLink()) throw new PublishError('Cannot safely scan linked vault entries.')
     const file = dir + '/' + entry.name
     if (entry.isDirectory()) yield* notes(root, file)
-    if (!entry.name.endsWith('.md')) continue
+    if (!/\.md$/i.test(entry.name)) continue
     const path = join(root, file),
       stat = lstatSync(path)
     if (!stat.isFile() || stat.size > 16 * 1024 * 1024)
@@ -100,11 +110,7 @@ export async function personResolver(root: string, contacts: Contact[]) {
   }
 }
 
-const comparable = (s: string) =>
-  clean(s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'))
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-export async function findNote(root: string, dir: string, target: PublishTarget, marker: string, title: string) {
+export async function findNote(root: string, dir: string, target: PublishTarget, marker: string) {
   let found: Note | undefined
   for await (const note of notes(root, dir)) {
     if (note.text.includes(marker + ' ')) {
@@ -112,15 +118,6 @@ export async function findNote(root: string, dir: string, target: PublishTarget,
       found = note
     } else if (target.kind === 'meeting' && yogurtIdOf(note.text) === target.id) {
       throw new PublishError('An existing meeting note is managed outside Yogurt. It was left unchanged.')
-    } else if (target.kind === 'action') {
-      const heading = /^# (.+)$/m.exec(note.text)?.[1]
-      const next = /^## Next action\s+([^\n]+)/im.exec(note.text)?.[1]
-      if (
-        [heading, next, basename(note.file, '.md')].some((s) => s && comparable(s) === comparable(title)) ||
-        note.text.includes('yogurt-action: ' + target.key)
-      ) {
-        throw new PublishError('An existing task may already cover this action. Check Work/Tasks before exporting.')
-      }
     }
   }
   return found

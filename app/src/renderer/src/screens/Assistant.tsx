@@ -9,8 +9,6 @@ import {
   matches,
   monday,
   nextWeek,
-  ongoing,
-  states,
   type AssistantState,
   type AssistantCommand,
   type Contact,
@@ -18,6 +16,7 @@ import {
   type Rule,
   type Status,
 } from '../../../shared/assistant'
+import type { Filing, TaskChoice } from '../../../shared/publish'
 import type { CalEvent, LibrarySource } from '../../../shared/types'
 import { searchPersonKey } from '../../../shared/searchPeople'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Plus, Trash2 } from '../components/Icons'
@@ -28,7 +27,8 @@ type Open = (source: LibrarySource, match?: string) => void
 type View = { data: AssistantState; run: (cmd: AssistantCommand) => Promise<boolean>; open: Open }
 const tabs = ['My actions', 'Decisions', 'People', 'Weekly digest', 'Rules', 'Connections'] as const
 const stamp = (ms: number) => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0')
-const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+const when = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
 export function Assistant({ open }: { open: Open }) {
   const [data, setData] = useState<AssistantState>()
@@ -125,7 +125,10 @@ export function Assistant({ open }: { open: Open }) {
                   </button>
                 </div>
               </section>
-              <button className="workspace-button" onClick={() => window.yogurt.nav.go('/settings/connections/ai-apps')}>
+              <button
+                className="workspace-button"
+                onClick={() => window.yogurt.nav.go('/settings/connections/ai-apps')}
+              >
                 AI app permissions
               </button>
             </>
@@ -139,8 +142,34 @@ function Register({ data, run, open, actions }: View & { actions: boolean }) {
   const [filter, setFilter] = useState('Active')
   const [q, setQ] = useState('')
   const all = data.items.filter((i) => i.kind === (actions ? 'action' : 'decision'))
-  const active = (i: Item) => !['Done', 'Dismissed', 'Superseded'].includes(i.status)
-  const options = actions ? states : decisions
+  const active = (i: Item) => !['Dismissed', 'Superseded'].includes(i.status)
+  const [busy, setBusy] = useState('')
+  const [feedback, setFeedback] = useState('')
+  const [failure, setFailure] = useState('')
+  const [review, setReview] = useState<Extract<Filing, { hash: string }> & { key: string }>()
+  async function resolve(key: string, action: 'accept' | 'dismiss', choice?: TaskChoice) {
+    if (busy) return
+    setBusy(key)
+    setFeedback('')
+    setFailure('')
+    setReview(undefined)
+    try {
+      if (action === 'dismiss') {
+        await run({ type: 'item', key, status: 'Dismissed' })
+      } else {
+        const result = await window.yogurt.publish.accept(key, choice)
+        if ('matches' in result) setReview({ ...result, key })
+        else {
+          setFeedback(result.notice)
+          await run({ type: 'load' })
+        }
+      }
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message.replace(/^.*?Error: /, '') : 'Could not check Obsidian. Try again.')
+    } finally {
+      setBusy('')
+    }
+  }
   const items = all.filter(
     (i) =>
       (filter === 'Active' ? active(i) : filter === 'All' || i.status === filter) &&
@@ -150,7 +179,7 @@ function Register({ data, run, open, actions }: View & { actions: boolean }) {
     <>
       <p>
         {actions
-          ? 'Review suggested commitments before tracking them. Select a source to check the original wording.'
+          ? 'Accept checks for duplicates and sends your approval to the local Codex queue. Codex files new tasks in Obsidian on its next check. Dismiss clears the suggestion here only.'
           : 'Collected from decision sections in your summaries. Review the evidence and link changes to earlier decisions.'}
       </p>
       <div className="ya-line ya-controls">
@@ -161,20 +190,24 @@ function Register({ data, run, open, actions }: View & { actions: boolean }) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <select aria-label="Show status" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          {['Active', ...options, 'All'].map((o) => (
-            <option key={o}>{o}</option>
-          ))}
-        </select>
+        {!actions && (
+          <select aria-label="Show status" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            {['Active', ...decisions, 'All'].map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </select>
+        )}
         {!actions && <PublishButton register />}
       </div>
+      {feedback && (
+        <p role="status" className="ya-notice">
+          {feedback}
+        </p>
+      )}
+      {failure && <p role="alert">{failure}</p>}
       {!items.length && (
         <div className="ya-blank">
-          {all.length
-            ? 'No matches in this view.'
-            : actions
-              ? 'Your next commitments will appear here after meetings.'
-              : 'No decisions found yet.'}
+          {all.length ? 'No matches in this view.' : actions ? 'No suggestions to review.' : 'No decisions found yet.'}
         </div>
       )}
       {items.map((i) => {
@@ -184,29 +217,62 @@ function Register({ data, run, open, actions }: View & { actions: boolean }) {
           <article className="ya-row" key={i.key}>
             <div className="ya-line">
               <h3>{i.text}</h3>
-              {i.status === 'Review' ? (
+              {actions ? (
                 <>
-                  <button className="workspace-button primary" onClick={() => change('Open')}>
-                    Accept
+                  <button
+                    className="workspace-button primary"
+                    disabled={!!busy || data.pending || review?.key === i.key}
+                    onClick={() => void resolve(i.key, 'accept')}
+                  >
+                    {busy === i.key ? 'Working…' : 'Accept'}
                   </button>
-                  <button className="workspace-button" onClick={() => change('Dismissed')}>
+                  <button className="workspace-button" disabled={!!busy} onClick={() => void resolve(i.key, 'dismiss')}>
                     Dismiss
                   </button>
                 </>
               ) : (
                 <select
-                  data-testid="action-status"
+                  data-testid="decision-status"
                   aria-label="Status"
                   value={i.status}
                   onChange={(e) => change(e.target.value as Status)}
                 >
-                  {options.map((o) => (
+                  {decisions.map((o) => (
                     <option key={o}>{o}</option>
                   ))}
                 </select>
               )}
             </div>
-            {i.due && <div className="ya-badge">Due {i.due}</div>}
+            {review?.key === i.key && (
+              <section className="ya-box" aria-label="Possible duplicates">
+                <strong>Possible matches in Obsidian</strong>
+                <p>Nothing has been written. Is this action already covered?</p>
+                {review.matches.map((m) => (
+                  <p key={m.file}>
+                    <strong>{m.file}</strong>
+                    <br />
+                    {m.action}
+                  </p>
+                ))}
+                <div className="ya-line">
+                  <button
+                    className="workspace-button primary"
+                    onClick={() => void resolve(i.key, 'accept', { hash: review.hash, use: 'existing' })}
+                  >
+                    Already covered
+                  </button>
+                  <button
+                    className="workspace-button"
+                    onClick={() => void resolve(i.key, 'accept', { hash: review.hash, use: 'separate' })}
+                  >
+                    Approve separate task
+                  </button>
+                  <button className="workspace-button" onClick={() => setReview(undefined)}>
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            )}
             {prior && <p>Replaces “{prior.text}”</p>}
             {i.status === 'Recorded' && !prior && all.some((p) => p !== i && p.status === 'Recorded') && (
               <select aria-label="Earlier decision" value="" onChange={(e) => change('Recorded', e.target.value)}>
@@ -236,7 +302,6 @@ function Register({ data, run, open, actions }: View & { actions: boolean }) {
                 <blockquote>{s.quote}</blockquote>
               </div>
             ))}
-            {actions && !['Review', 'Dismissed'].includes(i.status) && <PublishButton itemKey={i.key} />}
           </article>
         )
       })}
@@ -331,7 +396,10 @@ function PersonPage({ person, upcoming, data, run, open }: View & { person: Cont
             </label>
           ))}
         </div>
-        <button className="workspace-button primary" onClick={() => void run({ type: 'profile', id: person.id, value })}>
+        <button
+          className="workspace-button primary"
+          onClick={() => void run({ type: 'profile', id: person.id, value })}
+        >
           Save profile
         </button>
         <details>
@@ -378,16 +446,6 @@ function PersonPage({ person, upcoming, data, run, open }: View & { person: Cont
           ))}
         </>
       )}
-      <h3>My open commitments</h3>
-      {related.some(ongoing) ? (
-        related.filter(ongoing).map((i) => (
-          <p key={i.key}>
-            {i.text} · {i.status}
-          </p>
-        ))
-      ) : (
-        <p>No open commitments.</p>
-      )}
       <h3>Meeting history</h3>
       <p>Names can come from invitations. Check attendance only when you know they joined.</p>
       {history.map((m) => {
@@ -406,7 +464,9 @@ function PersonPage({ person, upcoming, data, run, open }: View & { person: Cont
                   data-testid="attendance"
                   type="checkbox"
                   checked={m.confirmed.includes(searchPersonKey(attendee))}
-                  onChange={(e) => void run({ type: 'attendance', id: m.id, person: attendee, present: e.target.checked })}
+                  onChange={(e) =>
+                    void run({ type: 'attendance', id: m.id, person: attendee, present: e.target.checked })
+                  }
                 />
                 Confirmed present
               </label>
@@ -457,7 +517,10 @@ function Weekly({ data, open }: View) {
           {copied ? 'Copied' : 'Copy Markdown'}
         </button>
       </div>
-      <p>Generated locally on Fridays from 16:00. This view reflects current edits and task statuses.</p>
+      <p>
+        Generated locally on Fridays from 16:00. This view includes unreviewed suggestions. Manage accepted tasks in
+        Obsidian.
+      </p>
       {report
         .split('\n')
         .slice(1)

@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { wavHeader } from '../src/main/asr/cleanMic'
@@ -45,28 +45,37 @@ test('split and reassemble a finished recording without changing its original', 
   } finally { await app.close(); rmSync(profile,{recursive:true,force:true}) }
 })
 
-test('accepted action previews a Jira draft locally and can be closed without sending it', async () => {
+test('Accept checks the vault, resolves possible duplicates and queues only distinct tasks for Codex', async () => {
   const profile = mkdtempSync(join(tmpdir(),'yogurt-draft-'))
   const app = await launch(profile)
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('home')).toBeVisible()
     await app.evaluate(() => (globalThis as any).__fake__.manyMeetings({n:1,clean:true}))
-    const id = await page.evaluate(async () => {
+    const vault=join(profile,'vault')
+    mkdirSync(join(vault,'Wiki/People'),{recursive:true})
+    mkdirSync(join(vault,'Work/Tasks'),{recursive:true})
+    writeFileSync(join(vault,'Wiki/People/Ava.md'),'# Ava')
+    writeFileSync(join(vault,'Work/Tasks/Release.md'),'# Deploy CRM-42')
+    await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]})},vault)
+    await page.evaluate(async () => {
       const y = window.yogurt
       const {id} = (await y.meetings.cards({limit:1}))[0]
-      await y.publish.configure({author:'Ava',jira:'https://jira.example.test',projectId:'101',issueType:'12'})
-      await y.notes.setEnhanced(id,'## My action items\n- [ ] Review CRM-42',1)
+      await y.publish.vault(true)
+      await y.publish.configure({author:'Ava',jira:'https://jira.example.test'})
+      await y.notes.setEnhanced(id,'## My action items\n- [ ] Review CRM-42\n- [ ] Send feedback',1)
       return id
     })
     await page.getByTestId('nav-actions').click()
     await page.getByRole('button',{name:'Accept',exact:true}).first().click()
-    await page.getByRole('button',{name:'Draft Jira issue'}).first().click()
-    const preview = page.getByTestId('publish-preview')
-    await expect(preview).toContainText('https://jira.example.test')
-    await expect(preview).toContainText('Review CRM-42')
-    await expect(preview).toContainText('yogurt://meeting/' + id)
-    await preview.getByRole('button',{name:'Close',exact:true}).click()
-    await expect(preview).not.toBeVisible()
+    await expect(page.getByText('Possible matches in Obsidian')).toBeVisible()
+    await page.getByRole('button',{name:'Already covered'}).click()
+    await expect(page.getByText('Review CRM-42',{exact:true})).toHaveCount(0)
+    await page.getByRole('button',{name:'Accept',exact:true}).click()
+    await expect(page.getByText('No suggestions to review.')).toBeVisible()
+    await expect(page.getByText(/Queued for Codex/)).toBeVisible()
+    expect(readdirSync(join(vault,'Work/Tasks'))).toEqual(['Release.md'])
+    await page.reload()
+    await expect(page.getByText('No suggestions to review.')).toBeVisible()
   } finally { await app.close(); rmSync(profile,{recursive:true,force:true}) }
 })

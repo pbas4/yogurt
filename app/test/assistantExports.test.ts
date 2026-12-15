@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, symlinkSync, rmSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+  renameSync,
+  symlinkSync,
+  rmSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Store } from '../src/main/store'
@@ -14,8 +23,7 @@ import {
   configurePublish,
   publishPreview,
   publishNote,
-  jiraDraft,
-  jiraLink,
+  acceptAction,
 } from '../src/main/assistant/exports'
 
 let s: Store, root: string, id: string, key: string
@@ -86,42 +94,63 @@ it('exports links to confirmed people, projects, roles and Jira with no guessed 
   expect(get(moved)).toContain('revised')
   expect(get(moved)).not.toContain('Check CRM-42')
 })
-it('exports accepted personal follow-ups in template form and never overwrites user metadata, next action or outcome', async () => {
-  const target = { kind: 'action' as const, key }
-  await expect(publishPreview(s, target)).rejects.toThrow()
-  changeItem(s, key, 'Open')
-  const p = await publishPreview(s, target)
-  expect(p.file).toMatch(/^Work\/Tasks\//)
-  expect(await publishNote(s, target, p.hash)).toBe('saved')
-  const note = get(p.file)
-  for (const field of [
-    'type: task',
-    'role: Developer',
-    'status: Open',
-    'owner: "[[Wiki/People/Bo Doe]]"',
-    'requested_by: []',
-    'raised_by: []',
-    '## Next action',
-    '## Outcome',
-    'yogurt://meeting/' + id,
-  ])
-    expect(note).toContain(field)
-  expect(note).toMatch(/created_on: "\d{4}-\d{2}-\d{2}"/)
-  file(
-    p.file,
-    note.replace('status: Open', 'status: Waiting').replace('## Next action', '## Next action\nCustom next action') +
-      '\nResolved',
-  )
-  const next = await publishPreview(s, target)
-  await publishNote(s, target, next.hash)
-  expect(get(p.file)).toContain('status: Waiting')
-  expect(get(p.file)).toContain('Custom next action')
-  expect(get(p.file)).toContain('Resolved')
+it('records only the exact approval and source for Codex without writing to the vault', async () => {
+  file('Wiki/Log.md', '# History')
+  expect(await acceptAction(s, key)).toMatchObject({ notice: expect.stringMatching(/Queued for Codex/) })
+  expect(report(s).items.some((i) => i.key === key)).toBe(false)
+  expect(get('Wiki/Log.md')).toEqual('# History')
+  await expect(acceptAction(s, key)).rejects.toThrow()
+  expect(readdirSync(root)).toEqual(['Wiki'])
+  const receipt = JSON.parse(String(s.db.prepare('SELECT data FROM assistant_tracked WHERE key=?').get(key)?.data))
+  expect(receipt).toMatchObject({
+    handled: true,
+    decision: 'approved',
+    text: 'Check CRM-42 & CRM-21',
+    sources: [id],
+    vault: publishSettings(s).vault,
+    approvalId: expect.any(String),
+    distinctFrom: [],
+  })
 })
-it('refuses duplicates of completed or manually filed tasks', async () => {
-  changeItem(s, key, 'Open')
-  file('Work/Tasks/Existing.md', '---\nstatus: Done\n---\n# Something\n## Next action\nCheck CRM-42 & CRM-21')
-  await expect(publishPreview(s, { kind: 'action', key })).rejects.toThrow(/existing/i)
+it('recognizes completed tasks across roles and preserves the entire note', async () => {
+  const path = 'Work/Tasks/Archive/Existing.md'
+  const text =
+    '---\nstatus: Done\nrole: FE Lead\n---\n# Something\n## Next action\nCheck [CRM-42](https://example.test) & CRM-21.\n## Outcome\nFinished'
+  file(path, text)
+  expect(await acceptAction(s, key)).toMatchObject({ notice: expect.stringContaining(path) })
+  expect(get(path)).toBe(text)
+  expect(readdirSync(join(root, 'Work/Tasks'))).toEqual(['Archive'])
+  expect(report(s).items.some((i) => i.key === key)).toBe(false)
+})
+it('checks shared tickets again before creating a distinct follow-up', async () => {
+  file('Work/Tasks/A.md', '# Deploy CRM-42')
+  const result = await acceptAction(s, key)
+  if (!('matches' in result)) throw Error('Expected review')
+  expect(result.matches).toHaveLength(1)
+  expect(report(s).items.some((i) => i.key === key)).toBe(true)
+  file('Work/Tasks/A.md', '# Release CRM-42')
+  await expect(acceptAction(s, key, '', { hash: result.hash, use: 'separate' })).rejects.toThrow(/changed/)
+  const fresh = await acceptAction(s, key)
+  if (!('matches' in fresh)) throw Error('Expected review')
+  await acceptAction(s, key, '', { hash: fresh.hash, use: 'separate' })
+  expect(readdirSync(join(root, 'Work/Tasks'))).toHaveLength(1)
+  expect(
+    JSON.parse(String(s.db.prepare('SELECT data FROM assistant_tracked WHERE key=?').get(key)?.data)),
+  ).toMatchObject({ decision: 'approved', distinctFrom: ['Work/Tasks/A.md'] })
+})
+it('leaves a suggestion pending after errors and cannot file a dismissed or private one', async () => {
+  chooseVault(s, '')
+  await expect(acceptAction(s, key)).rejects.toThrow(/vault/)
+  chooseVault(s, root)
+  changeItem(s, key, 'Dismissed')
+  await expect(acceptAction(s, key)).rejects.toThrow()
+  expect(readdirSync(root)).toEqual(['Wiki'])
+})
+it('checks privacy after asynchronous vault reads', async () => {
+  const save = acceptAction(s, key)
+  s.setPrivate(id, true)
+  await expect(save).rejects.toThrow()
+  expect(readdirSync(root)).toEqual(['Wiki'])
 })
 it('rejects source or disk changes between preview and write, and skips private meetings in the register', async () => {
   const target = { kind: 'register' as const }
@@ -162,7 +191,7 @@ it('requires a new confirmation after the reviewed content changes', async () =>
   await expect(publishNote(s, target, p.hash)).rejects.toThrow(/Preview it again/)
   expect(readdirSync(join(root, 'Wiki'))).toEqual(['People'])
 })
-it('uses only configured HTTPS Jira sites and reviewed accepted actions, with no arbitrary renderer-supplied URL', () => {
+it('uses only configured HTTPS Jira sites for issue links', () => {
   expect(publishSettings(s).jira).toBe('https://acme.atlassian.net')
   for (const jira of [
     'http://example.test',
@@ -173,16 +202,48 @@ it('uses only configured HTTPS Jira sites and reviewed accepted actions, with no
   ]) {
     expect(() => configurePublish(s, { ...prefs, jira })).toThrow()
   }
-  expect(() => jiraDraft(s, key)).toThrow()
-  changeItem(s, key, 'Open')
-  const draft = jiraDraft(s, key)
-  const url = new URL(jiraLink(s, key, draft))
-  expect(url.origin).toBe('https://acme.atlassian.net')
-  expect(url.searchParams.get('summary')).toBe('Check CRM-42 & CRM-21')
-  expect(url.searchParams.get('pid')).toBe('101')
-  expect(url.searchParams.get('issuetype')).toBe('23')
-  expect(url.searchParams.get('description')).toContain('yogurt://meeting/' + id)
-  expect(() => jiraLink(s, key, { ...draft, summary: 'changed' })).toThrow()
-  s.setPrivate(id, true)
-  expect(() => jiraLink(s, key, draft)).toThrow()
+})
+
+it('reviews similar wording without a ticket and rechecks after the vault changes', async () => {
+  s.setNotes(id, { mine: '- [ ] Send feedback to the design team by Friday' })
+  scan(s, prefs.author)
+  const action = report(s).items.find((i) => i.kind === 'action')!
+  file('Work/Tasks/Feedback.md', '# Send design team feedback')
+  const result = await acceptAction(s, action.key)
+  if (!('matches' in result)) throw Error('Expected review')
+  file('Work/Tasks/Manually added.md', '# ' + action.text)
+  const saved = await acceptAction(s, action.key, '', { hash: result.hash, use: 'separate' })
+  expect(saved).toMatchObject({ notice: expect.stringContaining('Manually added.md') })
+  expect(readdirSync(join(root, 'Work/Tasks'))).toHaveLength(2)
+})
+
+it('rejects concurrent acceptance and recognizes a renamed task by its identifier', async () => {
+  file('Work/Tasks/Elsewhere.md', '---\nyogurt-action: ' + key + '\nstatus: Waiting\n---\n# Renamed')
+  const first = acceptAction(s, key)
+  await expect(acceptAction(s, key)).rejects.toThrow(/being checked/)
+  expect(await first).toMatchObject({ notice: expect.stringContaining('Elsewhere.md') })
+  expect(readdirSync(join(root, 'Work/Tasks'))).toEqual(['Elsewhere.md'])
+})
+
+it('keeps unresolved legacy work available and replaces snapshots with text-free receipts', () => {
+  const item = report(s).items.find((i) => i.key === key)!
+  s.db.prepare('INSERT INTO assistant_tracked VALUES (?,?,?)').run(id, key, JSON.stringify(item))
+  s.db.prepare('INSERT INTO assistant_config VALUES (?,?)').run('status:' + key, JSON.stringify({ status: 'Waiting' }))
+  s.setNotes(id, { mine: '' })
+  scan(s, prefs.author)
+  expect(report(s).items.find((i) => i.key === key)?.status).toBe('Review')
+  changeItem(s, key, 'Dismissed')
+  expect(report(s).items.some((i) => i.key === key)).toBe(false)
+  expect(JSON.parse(String(s.db.prepare('SELECT data FROM assistant_tracked WHERE key=?').get(key)?.data))).toEqual({
+    handled: true,
+    decision: 'dismissed',
+    at: expect.any(Number),
+  })
+})
+
+it('fails closed on an unreadable task tree', async () => {
+  mkdirSync(join(root, 'Work'))
+  symlinkSync(join(root, 'Wiki'), join(root, 'Work/Tasks'), 'dir')
+  await expect(acceptAction(s, key)).rejects.toThrow(/linked/)
+  expect(report(s).items.some((i) => i.key === key)).toBe(true)
 })

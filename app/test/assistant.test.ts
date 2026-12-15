@@ -51,14 +51,28 @@ test('rules use all criteria, preserve manual choices and support vocabulary by 
   s.updateMeeting(p.id, stop)
   expect(s.summaryTemplate(p.id)?.name).toBe('Project')
 })
-test('review suggestions use exact evidence, exclude other people and deduplicate without losing status', async () => {
+test('review suggestions use exact evidence, exclude other people and group repeated actions before dismissal', async () => {
   const a = await import('../src/main/assistant/insights')
   const s = example()
   const make = () => {
     const m = s.createMeeting(event)
     s.addSegments([
-      { meetingId: m.id, track: 'me', speaker: 'me', startMs: 1500, endMs: 3800, text: "I'll send the report by Friday." },
-      { meetingId: m.id, track: 'them', speaker: 'Sam', startMs: 4100, endMs: 5500, text: "I'll deploy the fix tomorrow." },
+      {
+        meetingId: m.id,
+        track: 'me',
+        speaker: 'me',
+        startMs: 1500,
+        endMs: 3800,
+        text: "I'll send the report by Friday.",
+      },
+      {
+        meetingId: m.id,
+        track: 'them',
+        speaker: 'Sam',
+        startMs: 4100,
+        endMs: 5500,
+        text: "I'll deploy the fix tomorrow.",
+      },
     ])
     s.setNotes(m.id, {
       enhanced:
@@ -72,16 +86,19 @@ test('review suggestions use exact evidence, exclude other people and deduplicat
   const first = a.report(s).items.find((x) => x.kind === 'action')!
   expect(first).toMatchObject({ status: 'Review', due: '2026-03-20' })
   expect(first.sources[0]).toMatchObject({ quote: "I'll send the report by Friday.", at: 1500, id: m.id })
-  a.changeItem(s, first.key, 'Waiting')
+  expect(() => a.changeItem(s, first.key, 'Waiting' as never)).toThrow()
   const n = make()
   a.scan(s, 'Pol')
   const { items, meetings } = a.report(s)
   expect(items.filter((x) => x.kind === 'action')).toHaveLength(1)
-  expect(items.find((x) => x.kind === 'action')).toMatchObject({ status: 'Waiting', sources: [{}, {}] })
+  expect(items.find((x) => x.kind === 'action')).toMatchObject({ status: 'Review', sources: [{}, {}] })
   expect(items.some((x) => x.kind === 'decision')).toBeTruthy()
   expect(meetings[0].questions).toContain('Launch?')
   const { digest } = await import('../src/shared/assistant')
   expect(digest(meetings, items, event.startedAt)).toContain('Shipped CRM-123')
+  a.changeItem(s, first.key, 'Dismissed')
+  expect(a.report(s).items.some((i) => i.kind === 'action')).toBe(false)
+  expect(digest(meetings, a.report(s).items, event.startedAt)).not.toContain('send the report')
   s.trashMeeting(m.id)
   s.trashMeeting(n.id)
   expect(a.report(s).items).toEqual([])
@@ -126,7 +143,7 @@ test('refresh on Friday, invalidate on source edits and privacy, track confirmed
   expect(() => attendance(s, m.id, event.attendees[0], false)).toThrow()
 })
 
-test('match a summary to the actual assigned transcript sentence, keep reviewed work after rewriting', async () => {
+test('match a summary to the actual assigned transcript sentence, keep dismissed suggestions hidden after rewriting', async () => {
   const { scan, report, changeItem } = await import('../src/main/assistant/insights')
   const s = example()
   const m = s.createMeeting({ ...event, ...stop })
@@ -140,10 +157,10 @@ test('match a summary to the actual assigned transcript sentence, keep reviewed 
   const list = report(s).items
   expect(list).toHaveLength(2)
   expect(list[0].sources[0]).toMatchObject({ at: 8200, quote, origin: 'Transcript' })
-  changeItem(s, list[1].key, 'Open')
-  s.setNotes(m.id, { enhanced: '## Summary\nWe discussed guidelines.' })
+  changeItem(s, list[1].key, 'Dismissed')
+  s.setNotes(m.id, { enhanced: '## My action items\n- [ ] Draft a plan' })
   scan(s, 'Pol')
-  expect(report(s).items.some((i) => i.text === 'Draft a plan' && i.status === 'Open')).toBe(true)
+  expect(report(s).items.some((i) => i.text === 'Draft a plan')).toBe(false)
   s.setPrivate(m.id, true)
   expect(report(s).items).toHaveLength(0)
 })

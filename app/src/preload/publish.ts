@@ -7,6 +7,5 @@ export const publish: PublishApi = {
   vault: choose => ipcRenderer.invoke('publish:vault', choose),
   preview: target => ipcRenderer.invoke('publish:preview', target),
   save: (target, hash) => ipcRenderer.invoke('publish:save', target, hash),
-  draft: key => ipcRenderer.invoke('publish:draft', key),
-  open: (key, reviewed) => ipcRenderer.invoke('publish:open', key, reviewed),
+  accept: (key, choice) => ipcRenderer.invoke('publish:accept', key, choice),
 }

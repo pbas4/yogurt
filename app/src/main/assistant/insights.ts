@@ -5,7 +5,6 @@ import { AUDIO_SPEAKER } from '../../shared/audioUpload'
 import {
   localDay,
   seriesKey,
-  states,
   decisions,
   clean,
   type Status,
@@ -23,7 +22,8 @@ const identity = (s: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
-const commitment = /^(?:i['’]ll|i will|i commit to|i am going to|i['’]m going to)\s+(?!not\b|probably\b|maybe\b|see if\b)/i
+const commitment =
+  /^(?:i['’]ll|i will|i commit to|i am going to|i['’]m going to)\s+(?!not\b|probably\b|maybe\b|see if\b)/i
 const placeholder = /^(?:not specified|none|none recorded|no (?:actions?|decisions?|blockers?)\b.*|n\/a|tbd)[.!]?$/i
 function deadline(text: string, start: number) {
   const cue = text.match(
@@ -44,7 +44,13 @@ function analyze(s: Store, m: Meeting, owner: string): Findings {
   const collect = (text: string) => {
     for (const t of text.match(/\b[A-Z][A-Z0-9_]+-\d+\b/g) ?? []) keys.add(t)
   }
-  const add = (kind: Item['kind'], raw: string, quote: string, origin: Evidence['origin'], at: number | null = null) => {
+  const add = (
+    kind: Item['kind'],
+    raw: string,
+    quote: string,
+    origin: Evidence['origin'],
+    at: number | null = null,
+  ) => {
     const text = raw.trim().replace(commitment, '').trim()
     if (text.length < 3 || placeholder.test(text) || !identity(text)) return
     const key = hash(kind + ':' + identity(text))
@@ -77,7 +83,8 @@ function analyze(s: Store, m: Meeting, owner: string): Findings {
   }
   const owners = ['you', 'me', clean(owner)].filter(Boolean)
   const first = clean(owner).split(' ')[0]
-  if (first && !m.attendees.some((p) => clean(p.name).split(' ')[0] === first && p.email !== m.ownEmail)) owners.push(first)
+  if (first && !m.attendees.some((p) => clean(p.name).split(' ')[0] === first && p.email !== m.ownEmail))
+    owners.push(first)
   for (const [origin, md] of [
     ['Summary', enhanced || ''],
     ['My notes', mine],
@@ -126,7 +133,10 @@ function analyze(s: Store, m: Meeting, owner: string): Findings {
         add('decision', body, raw, origin)
       } else if (/question|revisit|next 1-on-1/.test(section) || body.endsWith('?')) findings.questions.push(body)
       else if (/risk|blocker|dependencies|got in the way/.test(section)) findings.blockers.push(body)
-      else if (/progress|wins|worked|accomplish|completed|updates/.test(section) && !/\b(will|plan to|next)\b/i.test(body))
+      else if (
+        /progress|wins|worked|accomplish|completed|updates/.test(section) &&
+        !/\b(will|plan to|next)\b/i.test(body)
+      )
         findings.wins.push(body)
       else if (/topic|discussion|scope|knowledge sharing/.test(section)) findings.topics.push(body)
     }
@@ -163,14 +173,25 @@ export function report(s: Store) {
     .all()) {
     const m = s.meeting(String(row.id))!
     const { candidates, ...facts } = JSON.parse(String(row.data)) as Findings
+    const handled = new Set<string>()
     for (const old of s.db.prepare('SELECT key,data FROM assistant_tracked WHERE meeting_id=?').all(m.id)) {
-      if (!candidates.some((item) => item.key === old.key)) candidates.push(JSON.parse(String(old.data)))
+      const saved = JSON.parse(String(old.data))
+      if (saved.handled) handled.add(String(old.key))
+      // Older versions kept snapshots of accepted tasks. Offer unfinished work for filing once.
+      else if (!candidates.some((item) => item.key === old.key)) candidates.push(saved)
     }
     for (const item of candidates) {
+      const prior =
+        item.kind === 'action'
+          ? read<{ status?: Status | 'Open' | 'Waiting' | 'Done'; replaces?: string }>(s.db, 'status:' + item.key, {})
+          : {}
+      if (item.kind === 'action' && (handled.has(item.key) || prior.status === 'Done' || prior.status === 'Dismissed'))
+        continue
       const existing = items.get(item.key)
       const source = item.sources[0]
       source.title = m.title
       if (existing) existing.sources.push(source)
+      else if (item.kind === 'action') items.set(item.key, { ...item, status: 'Review' })
       else items.set(item.key, { ...item, ...read(s.db, 'status:' + item.key, {}) })
     }
     meetings.push({
@@ -188,11 +209,32 @@ export function report(s: Store) {
   }
   return { meetings, items: [...items.values()] }
 }
+// Old handled-only receipts never authorize filing. Only a new, explicit acceptance carries an approval.
+type Resolution =
+  | { decision: 'dismissed' | 'covered' }
+  | {
+      decision: 'approved'
+      approvalId: string
+      vault: string
+      text: string
+      sources: string[]
+      distinctFrom: string[]
+    }
+export function clearSuggestion(s: Store, item: Item, resolution: Resolution) {
+  const receipt = JSON.stringify({ handled: true, at: Date.now(), ...resolution })
+  const save = s.db.prepare('INSERT OR REPLACE INTO assistant_tracked VALUES (?,?,?)')
+  s.writeAtomically(() => {
+    for (const source of item.sources) save.run(source.id, item.key, receipt)
+    s.db.prepare('DELETE FROM assistant_config WHERE name=?').run('status:' + item.key)
+  })
+}
+
 export function changeItem(s: Store, key: string, status: Status, replaces?: string) {
   const all = report(s).items
   const item = all.find((i) => i.key === key)
-  if (!item || !(item.kind === 'action' ? ([...states] as string[]) : ([...decisions] as string[])).includes(status))
-    throw Error('Unknown item or status')
+  if (item?.kind === 'action' && status === 'Dismissed' && !replaces)
+    return clearSuggestion(s, item, { decision: 'dismissed' })
+  if (item?.kind !== 'decision' || !([...decisions] as string[]).includes(status)) throw Error('Unknown item or status')
   if (replaces) {
     const prev = all.find((i) => i.key === replaces)
     if (
@@ -205,14 +247,6 @@ export function changeItem(s: Store, key: string, status: Status, replaces?: str
     )
       throw Error('Invalid decision')
     put(s.db, 'status:' + prev.key, { status: 'Superseded', replaces: prev.replaces })
-  }
-  if (item.kind === 'action' && ['Open', 'Done', 'Waiting'].includes(status)) {
-    for (const source of item.sources) {
-      const snapshot = { ...item, sources: [{ ...source, origin: 'Previously accepted', quote: item.text, at: null }] }
-      s.db.prepare('INSERT OR REPLACE INTO assistant_tracked VALUES (?,?,?)').run(source.id, key, JSON.stringify(snapshot))
-    }
-  } else if (item.kind === 'action') {
-    s.db.prepare('DELETE FROM assistant_tracked WHERE key=?').run(key)
   }
   put(s.db, 'status:' + key, { status, replaces: replaces || item.replaces })
 }

@@ -25,8 +25,12 @@ test('review personal actions, confirm attendance, add rules, and control AI acc
     await expect(page.getByText('Send feedback by Friday', { exact: true }).first()).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('actions.png') })
     await page.getByRole('button', { name: 'Accept', exact: true }).first().click()
+    await expect(page.getByRole('alert')).toContainText('vault')
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).first().click()
+    await expect(page.getByText('No suggestions to review.')).toBeVisible()
     await page.reload()
-    await expect(page.getByTestId('action-status').first()).toHaveValue('Open')
+    await expect(page.getByText('No suggestions to review.')).toBeVisible()
+    await expect(page.getByLabel('Show status')).toHaveCount(0)
     await page.getByRole('button', { name: 'Decisions', exact: true }).click()
     await expect(page.getByText('Choose blue', { exact: true }).first()).toBeVisible()
     await page.getByRole('button', { name: 'People', exact: true }).click()
@@ -45,7 +49,9 @@ test('review personal actions, confirm attendance, add rules, and control AI acc
     await page.getByText('Save permissions', { exact: true }).click()
     await expect(page.getByText('Permissions saved')).toBeVisible()
     await page.reload()
-    expect(await page.evaluate(async () => (await window.yogurt.assistant({ type: 'access' })).access.notes)).toBe(false)
+    expect(await page.evaluate(async () => (await window.yogurt.assistant({ type: 'access' })).access.notes)).toBe(
+      false,
+    )
   } finally {
     await app.close()
     rmSync(profile, { recursive: true, force: true })

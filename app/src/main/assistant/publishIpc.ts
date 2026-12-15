@@ -1,15 +1,10 @@
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
 import type { PublishApi } from '../../shared/publish'
 import type { Store } from '../store'
-import { chooseVault, publishSettings, configurePublish, publishPreview, publishNote, jiraDraft, jiraLink } from './exports'
+import { chooseVault, publishSettings, configurePublish, publishPreview, publishNote, acceptAction } from './exports'
 import { PublishError } from './vault'
 
-export function hookPublish(
-  store: Store,
-  window: () => BrowserWindow | null | undefined,
-  me: () => string,
-  open: (url: string) => void,
-) {
+export function hookPublish(store: Store, window: () => BrowserWindow | null | undefined, me: () => string) {
   function handle<K extends keyof PublishApi>(key: K, action: PublishApi[K]) {
     ipcMain.handle('publish:' + key, async (event, ...values: Parameters<PublishApi[K]>) => {
       const web = window()?.webContents
@@ -44,6 +39,9 @@ export function hookPublish(
   })
   handle('preview', (target) => publishPreview(store, target, me()))
   handle('save', (target, hash) => publishNote(store, target, hash, me()))
-  handle('draft', async (key) => jiraDraft(store, key))
-  handle('open', async (key, reviewed) => open(jiraLink(store, key, reviewed)))
+  handle('accept', async (key, choice) => {
+    const result = await acceptAction(store, key, me(), choice)
+    if ('notice' in result) window()?.webContents.send('meetings:changed')
+    return result
+  })
 }

@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { contacts, put, read } from './config'
-import { report, scan } from './insights'
+import { checkTasks } from './tasks'
+import { clearSuggestion, report, scan } from './insights'
 import { isId } from '../ipcArgs'
 import type { Store } from '../store'
 import { meetingLink } from '../meetingLink'
@@ -10,11 +12,28 @@ import { escapeText } from '../../shared/markdown'
 import { searchPersonKey } from '../../shared/searchPeople'
 import { clock } from '../../shared/transcript'
 import type { Item, Evidence, Recap } from '../../shared/assistant'
-import type { JiraDraft, PublishFields, PublishPreview, PublishSettingsValue, PublishTarget } from '../../shared/publish'
-import { checksum, filename, findNote, managed, personResolver, PublishError, vaultRoot, wiki, writeNote } from './vault'
+import type {
+  Filing,
+  TaskChoice,
+  PublishFields,
+  PublishPreview,
+  PublishSettingsValue,
+  PublishTarget,
+} from '../../shared/publish'
+import {
+  checksum,
+  filename,
+  findNote,
+  managed,
+  personResolver,
+  PublishError,
+  vaultRoot,
+  wiki,
+  writeNote,
+} from './vault'
 
 export function publishSettings(s: Store, name = ''): PublishSettingsValue {
-  const values = read(s.db, 'publish', { jira: '', projectId: '', issueType: '' })
+  const values = read(s.db, 'publish', { jira: '' })
   return { ...values, author: read<string>(s.db, 'owner', '') || name, vault: read(s.db, 'vault', '') }
 }
 
@@ -24,12 +43,8 @@ export function chooseVault(s: Store, root: string) {
 }
 
 export function configurePublish(s: Store, fields: PublishFields) {
-  if (
-    !fields ||
-    ['author', 'jira', 'projectId', 'issueType'].some((k) => typeof fields[k as keyof PublishFields] !== 'string')
-  )
+  if (!fields || ['author', 'jira'].some((k) => typeof fields[k as keyof PublishFields] !== 'string'))
     throw new PublishError('Invalid export settings.')
-  const { projectId, issueType } = fields
   const author = fields.author.trim(),
     jira = fields.jira.trim().replace(/\/$/, '')
   if (author.length > 200 || /[\r\n\0]/.test(author)) throw new PublishError('Enter your name on one line.')
@@ -41,48 +56,11 @@ export function configurePublish(s: Store, fields: PublishFields) {
   ) {
     throw new PublishError('Use the HTTPS site address without a path, credentials or query.')
   }
-  if ([projectId, issueType].some((n) => n && !/^[1-9]\d{0,14}$/.test(n)))
-    throw new PublishError('Jira project and issue type IDs must be positive numbers.')
   s.writeAtomically(() => {
     if (read(s.db, 'owner', '') !== author) s.db.exec('DELETE FROM assistant_cache')
     put(s.db, 'owner', author)
-    put(s.db, 'publish', { jira: jira.toLowerCase(), projectId, issueType })
+    put(s.db, 'publish', { jira: jira.toLowerCase() })
   })
-}
-
-type Report = ReturnType<typeof report>
-function accepted(data: Report, key: string) {
-  const item = data.items.find((i) => i.key === key && i.kind === 'action' && ['Open', 'Waiting', 'Done'].includes(i.status))
-  if (!item || !item.sources.length) throw new PublishError('Choose an accepted action from a public meeting.')
-  return item
-}
-
-export function jiraDraft(s: Store, key: string): JiraDraft {
-  const { jira, projectId, issueType } = publishSettings(s)
-  if (!jira || !projectId || !issueType) throw new PublishError('Configure the Jira site and both numeric IDs first.')
-  const item = accepted(report(s), key)
-  return {
-    site: jira,
-    projectId,
-    issueType,
-    summary: Array.from(item.text.replace(/\s+/g, ' ')).slice(0, 255).join(''),
-    description: [item.text, '', ...item.sources.map((e) => meetingLink(e.id))].join('\n'),
-  }
-}
-
-/** The renderer can only open the reviewed draft, never supply a destination. Jira still requires manual submission. */
-export function jiraLink(s: Store, key: string, reviewed: JiraDraft): string {
-  const draft = jiraDraft(s, key)
-  if (!isDeepStrictEqual(draft, reviewed)) throw new PublishError('The draft changed. Preview it again.')
-  const url = new URL('/secure/CreateIssueDetails!init.jspa', draft.site)
-  url.search = new URLSearchParams({
-    pid: draft.projectId,
-    issuetype: draft.issueType,
-    summary: draft.summary,
-    description: draft.description,
-  }).toString()
-  if (url.href.length > 8000) throw new PublishError('This draft is too long for a link. Copy the text into Jira instead.')
-  return url.href
 }
 
 const amsterdamDay = (at: number) => new Date(at).toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' })
@@ -134,14 +112,18 @@ function decisions(items: Item[]) {
       const prev = items.find(
         (other) => other.kind === 'decision' && other.key === i.replaces && other.status !== 'Dismissed',
       )
-      return ['### ' + i.status + ' · ' + literal(i.text), prev ? 'Replaces ' + literal(prev.text) : '', sources(i.sources)]
+      return [
+        '### ' + i.status + ' · ' + literal(i.text),
+        prev ? 'Replaces ' + literal(prev.text) : '',
+        sources(i.sources),
+      ]
         .filter(Boolean)
         .join('\n\n')
     })
     .join('\n\n')
 }
 
-const directories = { meeting: 'Wiki/Meetings', action: 'Work/Tasks', register: 'Wiki/Decisions' }
+const directories = { meeting: 'Wiki/Meetings', register: 'Wiki/Decisions' }
 type PersonLink = Awaited<ReturnType<typeof personResolver>>
 function build(s: Store, target: PublishTarget, people: PersonLink, settings: PublishSettingsValue) {
   const data = report(s)
@@ -178,45 +160,6 @@ function build(s: Store, target: PublishTarget, people: PersonLink, settings: Pu
       body: body.filter(Boolean).join('\n\n'),
     }
   }
-  if (target.kind === 'action') {
-    const item = accepted(data, target.key)
-    const meetings = data.meetings.filter((m) => item.sources.some((e) => e.id === m.id))
-    const roles = unique(meetings.map((m) => m.role))
-    const role = roles.length === 1 && ['FE Lead', 'Developer'].includes(roles[0]) ? roles[0] : ''
-    const author = people({ name: settings.author, email: null })
-    if (!author) throw new PublishError('Set your name to a unique existing Wiki/People note or alias.')
-    const header = [
-      '---',
-      'type: task',
-      'created_on: "' + amsterdamDay(Date.now()) + '"',
-      'status: ' + item.status,
-      'role: ' + role,
-      'owner: ' + JSON.stringify(author),
-      'requested_by: []',
-      'raised_by: []',
-      'people: []',
-      'priority:',
-      'follow_up_on:',
-      item.due ? 'due: ' + item.due : 'due:',
-      'done_date:',
-      'waiting_on:',
-      'initiative:',
-      'yogurt-action: ' + item.key,
-      '---',
-      '',
-      '# ' + literal(item.text),
-      '',
-      '## Next action',
-      '',
-      literal(item.text),
-    ].join('\n')
-    return {
-      key: item.key,
-      title: item.text,
-      header,
-      body: ['## Sources', sources(item.sources), links(meetings, settings.jira)].filter(Boolean).join('\n\n'),
-    }
-  }
   return {
     key: 'decisions',
     title: 'Yogurt decisions',
@@ -226,7 +169,7 @@ function build(s: Store, target: PublishTarget, people: PersonLink, settings: Pu
 }
 
 async function prepare(s: Store, target: PublishTarget, name: string) {
-  if (!target || !['meeting', 'action', 'register'].includes(target.kind)) throw new PublishError('Invalid export.')
+  if (!target || !['meeting', 'register'].includes(target.kind)) throw new PublishError('Invalid export.')
   if (target.kind === 'meeting' && !isId(target.id)) throw new PublishError('Invalid meeting.')
   const settings = publishSettings(s, name)
   const root = vaultRoot(settings.vault)
@@ -237,7 +180,7 @@ async function prepare(s: Store, target: PublishTarget, name: string) {
   const people = target.kind === 'register' ? () => '' : await personResolver(root, contacts(s))
   const initial = build(s, target, people, settings)
   const marker = '<!-- yogurt:' + target.kind + ':' + initial.key
-  const old = await findNote(root, dir, target, marker, initial.title)
+  const old = await findNote(root, dir, target, marker)
   const file =
     old?.file ??
     dir + '/' + filename(initial.title) + (target.kind === 'register' ? '' : ' - ' + initial.key.slice(0, 12)) + '.md'
@@ -248,7 +191,7 @@ async function prepare(s: Store, target: PublishTarget, name: string) {
   if (!isDeepStrictEqual(initial, current) || !isDeepStrictEqual(settings, publishSettings(s, name)))
     throw new PublishError('The export changed. Preview it again.')
   const section = managed(old?.text, marker, current.body)
-  const next = old ? section : current.header + '\n\n' + section + (target.kind === 'action' ? '\n\n## Outcome' : '') + '\n'
+  const next = old ? section : current.header + '\n\n' + section + '\n'
   const hash = checksum(JSON.stringify([root, file, old?.text, next]))
   const preview: PublishPreview = { file, hash, update: !!old, text: old ? current.body : next }
   return { root, preview, next, old: old?.text }
@@ -263,4 +206,51 @@ export async function publishNote(s: Store, target: PublishTarget, hash: string,
   if (next === old) return 'unchanged' as const
   writeNote(root, preview.file, old, next)
   return 'saved' as const
+}
+
+function proposal(s: Store, key: string) {
+  const data = report(s)
+  const item = data.items.find((i) => i.kind === 'action' && i.key === key)
+  if (!item || !item.sources.length || item.sources.some((e) => !isId(e.id)))
+    throw new PublishError('This suggestion is no longer available.')
+  return { item, meetings: data.meetings.filter((m) => item.sources.some((e) => e.id === m.id)) }
+}
+
+const filing = new WeakSet<Store>()
+export async function acceptAction(s: Store, key: string, name = '', choice?: TaskChoice): Promise<Filing> {
+  if (filing.has(s)) throw new PublishError('Another task is being checked. Try again in a moment.')
+  filing.add(s)
+  try {
+    const settings = publishSettings(s, name)
+    const root = vaultRoot(settings.vault)
+    if (scan(s, settings.author, 20) === 20)
+      throw new PublishError('Wait for meeting indexing to finish and try again.')
+    const initial = proposal(s, key)
+    const { item } = initial
+    const { exact, matches } = await checkTasks(root, item)
+    // No awaits after this point. Check privacy and the selected vault again before writing.
+    if (!isDeepStrictEqual(settings, publishSettings(s, name)) || !isDeepStrictEqual(initial, proposal(s, key)))
+      throw new PublishError('The suggestion or vault changed. Check it again.')
+    const hash = checksum(JSON.stringify([root, initial, settings, matches]))
+    if (!exact && choice && (choice.hash !== hash || !matches.length || !['existing', 'separate'].includes(choice.use)))
+      throw new PublishError('The matches changed. Click Accept to check again.')
+    if (!exact && matches.length && !choice)
+      return { hash, matches: matches.map(({ file, action }) => ({ file, action })) }
+    if (exact || choice?.use === 'existing') {
+      clearSuggestion(s, item, { decision: 'covered' })
+      return { notice: exact ? 'Already in Obsidian · ' + exact : 'Kept existing Obsidian tasks unchanged.' }
+    }
+    // No task or log writes here. Codex re-checks the live vault and uses its current template.
+    clearSuggestion(s, item, {
+      decision: 'approved',
+      approvalId: randomUUID(),
+      vault: root,
+      text: item.text,
+      sources: item.sources.map((e) => e.id),
+      distinctFrom: matches.map((m) => m.file),
+    })
+    return { notice: 'Queued for Codex. The next approval check will verify duplicates and file the task in Obsidian.' }
+  } finally {
+    filing.delete(s)
+  }
 }
