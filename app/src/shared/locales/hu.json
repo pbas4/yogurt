@@ -67,7 +67,7 @@
   "Name or email": "Név vagy e-mail",
   "Email (optional)": "E-mail-cím (nem kötelező)",
   "This person is already saved.": "Ez a személy már mentve van.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Mentsd el az embereket, hogy a résztvevők hozzáadásakor könnyen megtaláld őket. A meglévő megbeszélések változatlanok maradnak.",
+  "New attendees are saved here automatically after each meeting.": "Az új résztvevők minden megbeszélés után automatikusan ide kerülnek.",
   "On the calendar invite": "A naptármeghívóban szerepel",
   "Listed in the last meeting in this series": "A sorozat legutóbbi megbeszélésének listáján szerepelt",
   "Listed in {listed} of the last {total} meetings in this series": "A sorozat legutóbbi {total} megbeszéléséből {listed} listáján szerepelt",

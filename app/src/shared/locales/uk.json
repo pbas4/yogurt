@@ -67,7 +67,7 @@
   "Name or email": "Ім’я або електронна пошта",
   "Email (optional)": "Електронна пошта (необов’язково)",
   "This person is already saved.": "Цю людину вже збережено.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Зберігайте контакти, щоб швидко знаходити їх під час додавання учасників. Наявні зустрічі не зміняться.",
+  "New attendees are saved here automatically after each meeting.": "Після кожної зустрічі нові учасники автоматично зберігаються тут.",
   "On the calendar invite": "У запрошенні з календаря",
   "Listed in the last meeting in this series": "У списку учасників останньої зустрічі цієї серії",
   "Listed in {listed} of the last {total} meetings in this series": "У списках учасників {listed} з останніх {total} зустрічей цієї серії",

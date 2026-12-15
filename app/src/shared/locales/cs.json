@@ -67,7 +67,7 @@
   "Name or email": "Jméno nebo e-mail",
   "Email (optional)": "E-mail (nepovinné)",
   "This person is already saved.": "Tato osoba už je uložená.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Uložte si kontakty, ať je při přidávání účastníků snadno najdete. Stávající schůzky zůstanou beze změny.",
+  "New attendees are saved here automatically after each meeting.": "Po každé schůzce se sem automaticky uloží noví účastníci.",
   "On the calendar invite": "Na pozvánce v kalendáři",
   "Listed in the last meeting in this series": "Na seznamu účastníků poslední schůzky této řady",
   "Listed in {listed} of the last {total} meetings in this series": "Na seznamu účastníků u {listed} z posledních {total} schůzek této řady",

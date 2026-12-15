@@ -67,7 +67,7 @@
   "Name or email": "Nama atau email",
   "Email (optional)": "Email (opsional)",
   "This person is already saved.": "Orang ini sudah disimpan.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Simpan kontak agar mudah ditemukan saat menambahkan peserta. Rapat yang sudah ada tidak berubah.",
+  "New attendees are saved here automatically after each meeting.": "Peserta baru otomatis disimpan di sini setelah setiap rapat.",
   "On the calendar invite": "Di undangan kalender",
   "Listed in the last meeting in this series": "Tercantum di rapat terakhir dalam rangkaian ini",
   "Listed in {listed} of the last {total} meetings in this series": "Tercantum di {listed} dari {total} rapat terakhir dalam rangkaian ini",

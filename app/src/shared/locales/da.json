@@ -67,7 +67,7 @@
   "Name or email": "Navn eller e-mail",
   "Email (optional)": "E-mail (valgfri)",
   "This person is already saved.": "Denne person er allerede gemt.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Gem personer, så du hurtigt kan tilføje dem som deltagere. Eksisterende møder ændres ikke.",
+  "New attendees are saved here automatically after each meeting.": "Nye deltagere gemmes automatisk her efter hvert møde.",
   "On the calendar invite": "På kalenderinvitationen",
   "Listed in the last meeting in this series": "På listen til det seneste møde i denne serie",
   "Listed in {listed} of the last {total} meetings in this series": "På listen til {listed} af de seneste {total} møder i denne serie",

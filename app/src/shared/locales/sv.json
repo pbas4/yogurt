@@ -67,7 +67,7 @@
   "Name or email": "Namn eller e-post",
   "Email (optional)": "E-post (valfritt)",
   "This person is already saved.": "Den här personen är redan sparad.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Spara personer så att du snabbt hittar dem när du lägger till deltagare. Befintliga möten ändras inte.",
+  "New attendees are saved here automatically after each meeting.": "Nya deltagare sparas automatiskt här efter varje möte.",
   "On the calendar invite": "I kalenderinbjudan",
   "Listed in the last meeting in this series": "På listan för det senaste mötet i serien",
   "Listed in {listed} of the last {total} meetings in this series": "På listan för {listed} av de senaste {total} mötena i serien",

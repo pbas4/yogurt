@@ -67,7 +67,7 @@
   "Name or email": "שם או אימייל",
   "Email (optional)": "דוא״ל (לא חובה)",
   "This person is already saved.": "האדם הזה כבר שמור.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "אפשר לשמור אנשים כדי למצוא אותם בקלות בעת הוספת משתתפים. הפגישות הקיימות לא ישתנו.",
+  "New attendees are saved here automatically after each meeting.": "משתתפים חדשים נשמרים כאן אוטומטית אחרי כל פגישה.",
   "On the calendar invite": "בהזמנה ביומן",
   "Listed in the last meeting in this series": "ברשימה של הפגישה האחרונה בסדרה הזו",
   "Listed in {listed} of the last {total} meetings in this series": "ברשימות של {listed} מתוך {total} הפגישות האחרונות בסדרה הזו",

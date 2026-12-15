@@ -5,6 +5,7 @@ import type { AttendeeSuggestion, DirectoryProblem, SavedPerson } from '../share
 import { attendeeMembership, companyDomain, isRoom, normalizedEmail, personEmail, resolvedPersonName } from '../shared/people'
 import { searchPersonKey, uniqueSearchPeople } from '../shared/searchPeople'
 import { genericTitle } from './titles'
+import { norm } from './callNames/attribute'
 
 export function savedPeople(db: DatabaseSync): SavedPerson[] {
   return db.prepare('SELECT id, name, email FROM saved_people ORDER BY name_key, email').all() as SavedPerson[]
@@ -30,6 +31,35 @@ export function savePerson(db: DatabaseSync, id: unknown, value: unknown): Direc
 
 export function removePerson(db: DatabaseSync, id: unknown): boolean {
   return typeof id === 'string' && !!db.prepare('DELETE FROM saved_people WHERE id = ?').run(id).changes
+}
+
+/** Read the final list after call names settle. A later manual addition only contributes the new rows. */
+export function saveMeetingPeople(store: Store, id: string, ownNames: string[], previous: Person[] = []): number {
+  const meeting = store.meeting(id)
+  if (!meeting || meeting.trashedAt != null || meeting.endedAt == null || meeting.endedAt < meeting.startedAt
+    || meeting.endedAt > Date.now() || (meeting.state !== 'stopped' && meeting.state !== 'done')) return 0
+  const before = new Set(previous.map(searchPersonKey))
+  const added = meeting.attendees.filter(p => !before.has(searchPersonKey(p)) && !isRoom(p))
+  if (!added.length) return 0
+
+  const own = new Set(store.ownEmails())
+  if (meeting.ownEmail) own.add(meeting.ownEmail)
+  const self = new Set(ownNames.map(norm).filter(Boolean))
+  const contacts = savedPeople(store.db)
+  const names = new Set(contacts.map(p => norm(p.name)))
+  const bare = new Set(contacts.filter(p => !p.email).map(p => norm(p.name)))
+  let count = 0
+  // Process addressed entries first. Two addresses may share a name, but a name alone
+  // cannot distinguish them. Never replace an existing label or guess a missing address.
+  for (const p of added.sort((a, b) => Number(!!b.email) - Number(!!a.email))) {
+    const name = norm(p.name), email = normalizedEmail(p.email)
+    if (email ? own.has(email) || (!own.size && self.has(name)) : self.has(name) || own.has(name)) continue
+    if (email ? bare.has(name) : names.has(name)) continue
+    const result = savePerson(store.db, null, p)
+    if (!result) count++
+    if (!result || result === 'duplicate') names.add(name)
+  }
+  return count
 }
 
 type PersonRow = { display_name: string | null; seen_names: string; first_seen: number; last_seen: number }

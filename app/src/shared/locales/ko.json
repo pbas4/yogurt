@@ -67,7 +67,7 @@
   "Name or email": "이름 또는 이메일",
   "Email (optional)": "이메일(선택 사항)",
   "This person is already saved.": "이미 저장된 사람입니다.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "참석자를 추가할 때 쉽게 찾을 수 있도록 사람을 저장하세요. 기존 회의는 변경되지 않습니다.",
+  "New attendees are saved here automatically after each meeting.": "회의가 끝날 때마다 새 참석자가 여기에 자동으로 저장됩니다.",
   "On the calendar invite": "캘린더 초대 명단에 있음",
   "Listed in the last meeting in this series": "이 시리즈의 지난 회의 명단에 있었음",
   "Listed in {listed} of the last {total} meetings in this series": "이 시리즈의 최근 회의 {total}회 중 {listed}회 명단에 있었음",

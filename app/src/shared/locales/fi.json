@@ -67,7 +67,7 @@
   "Name or email": "Nimi tai sähköposti",
   "Email (optional)": "Sähköposti (valinnainen)",
   "This person is already saved.": "Tämä henkilö on jo tallennettu.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Tallenna henkilöitä, niin löydät heidät helposti lisätessäsi osallistujia. Nykyiset kokoukset eivät muutu.",
+  "New attendees are saved here automatically after each meeting.": "Uudet osallistujat tallennetaan tänne automaattisesti jokaisen kokouksen jälkeen.",
   "On the calendar invite": "Kalenterikutsussa",
   "Listed in the last meeting in this series": "Tämän sarjan viimeisimmän kokouksen osallistujaluettelossa",
   "Listed in {listed} of the last {total} meetings in this series": "Tämän sarjan viimeisimpien {total} kokouksen osallistujaluetteloissa {listed} kertaa",

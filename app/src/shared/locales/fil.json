@@ -67,7 +67,7 @@
   "Name or email": "Pangalan o email",
   "Email (optional)": "Email (opsyonal)",
   "This person is already saved.": "Naka-save na ang taong ito.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Mag-save ng mga tao para madali silang mahanap kapag nagdaragdag ng mga kalahok. Hindi magbabago ang mga kasalukuyang pulong.",
+  "New attendees are saved here automatically after each meeting.": "Awtomatikong sine-save dito ang mga bagong kalahok pagkatapos ng bawat meeting.",
   "On the calendar invite": "Nasa imbitasyon sa kalendaryo",
   "Listed in the last meeting in this series": "Nakalista sa huling pulong sa seryeng ito",
   "Listed in {listed} of the last {total} meetings in this series": "Nakalista sa {listed} sa huling {total} pulong sa seryeng ito",

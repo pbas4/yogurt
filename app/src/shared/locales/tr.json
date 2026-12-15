@@ -67,7 +67,7 @@
   "Name or email": "Ad veya e-posta",
   "Email (optional)": "E-posta (isteğe bağlı)",
   "This person is already saved.": "Bu kişi zaten kayıtlı.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Katılımcı eklerken kolayca bulmak için kişileri kaydedin. Mevcut toplantılar değişmez.",
+  "New attendees are saved here automatically after each meeting.": "Her toplantıdan sonra yeni katılımcılar otomatik olarak buraya kaydedilir.",
   "On the calendar invite": "Takvim davetinde yer alıyor",
   "Listed in the last meeting in this series": "Bu serinin son toplantısında listelendi",
   "Listed in {listed} of the last {total} meetings in this series": "Bu serinin son {total} toplantısının {listed} tanesinde listelendi",

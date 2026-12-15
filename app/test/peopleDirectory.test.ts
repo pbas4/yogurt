@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { openStore, type Meeting, type Person } from '../src/main/store'
-import { attendeeHistory, removePerson, savedPeople, savePerson } from '../src/main/people'
+import { attendeeHistory, removePerson, savedPeople, saveMeetingPeople, savePerson } from '../src/main/people'
 import { isAppRoute } from '../src/shared/routes'
 import { sectionFor, settingsGroups } from '../src/renderer/src/settingsSections'
 import { attendeeSuggestions } from '../src/shared/searchPeople'
@@ -21,6 +21,44 @@ const setup = (file = ':memory:') => {
   })
   return { store, db: store.db, meeting }
 }
+
+it('saves final attendees once, preferring addresses and respecting existing contacts', () => {
+  const { store, db, meeting } = setup()
+  try {
+    savePerson(db, null, dana)
+    const original = savedPeople(db)[0]
+    const first = meeting(1, [
+      { name: 'Lee, Alex', email: null }, alex, { ...alex, email: ' ALEX@EXAMPLE.TEST ' }, other,
+      { name: '  DANA    river ', email: 'dana@example.test' }, { name: 'River, Dana', email: null },
+    ], { state: 'stopped', summaryManual: true, transcriptionPending: true })
+    expect(saveMeetingPeople(store, first.id, [])).toBe(2)
+    expect(saveMeetingPeople(store, first.id, [])).toBe(0)
+    const entries = savedPeople(db)
+    expect(entries).toEqual([{ ...alex, id: expect.any(String) }, { ...other, id: expect.any(String) }, original])
+    expect(store.meeting(first.id)?.attendees).toEqual(first.attendees)
+    const next = meeting(2, [{ ...alex, name: 'Other spelling' }, { name: '  Alex   lee ', email: null }, dana])
+    expect(saveMeetingPeople(store, next.id, [])).toBe(0)
+    expect(savedPeople(db)).toEqual(entries)
+  } finally { store.close() }
+})
+
+it('ignores incomplete and trashed meetings, self, rooms and invalid contacts', () => {
+  const { store, db, meeting } = setup()
+  try {
+    for (const patch of [{ state: 'prepared' }, { state: 'recording' }, { endedAt: null }, { trashedAt: 5 }] as const) {
+      expect(saveMeetingPeople(store, meeting(1, [alex], patch).id, [])).toBe(0)
+    }
+    store.rememberOwnEmail('me@example.test')
+    const m = meeting(3, [room, { name: 'Alias', email: 'ME@example.test' },
+      { name: 'Rivera, Sam', email: null }, { name: 'Broken', email: 'bad@' }, dana])
+    expect(saveMeetingPeople(store, m.id, ['Sam Rivera'])).toBe(1)
+    expect(savedPeople(db)).toEqual([{ ...dana, id: expect.any(String) }])
+    removePerson(db, savedPeople(db)[0].id)
+    store.updateMeeting(m.id, { attendees: [...m.attendees, alex] })
+    expect(saveMeetingPeople(store, m.id, ['Sam Rivera'], m.attendees)).toBe(1)
+    expect(savedPeople(db)).toEqual([{ ...alex, id: expect.any(String) }])
+  } finally { store.close() }
+})
 
 it('opens People as a searchable Settings section', () => {
   expect(isAppRoute('/settings/people')).toBe(true)

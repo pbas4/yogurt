@@ -18,7 +18,10 @@ export function PeopleDirectory() {
   const [removing, setRemoving] = useState<string>()
   const nameInput = useRef<HTMLInputElement>(null)
   const load = () => window.yogurt.directory.list().then(setPeople, () => setError(t("Couldn't load settings.")))
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    void load()
+    return window.yogurt.meetings.onChange(load)
+  }, [])
   const reset = () => { setError(''); setRemoving(undefined); setDraft(blank) }
   const change = async (remove?: string) => {
     if (busy) return
@@ -45,7 +48,7 @@ export function PeopleDirectory() {
   const editing = !!(draft.id || draft.name || draft.email)
   const shown = people.filter(p => normalize(p.name).includes(term) || p.email?.includes(term))
   return <>
-    <p className="settings-intro mb-4">{t('Save people for quick access when adding attendees. Existing meetings stay unchanged.')}</p>
+    <p className="settings-intro mb-4">{t('New attendees are saved here automatically after each meeting.')}</p>
     <form className="settings-group settings-group-content" onSubmit={e => { e.preventDefault(); void change() }}
       onKeyDown={e => {
         if (e.key === 'Escape' && !e.nativeEvent.isComposing && editing && !busy) {

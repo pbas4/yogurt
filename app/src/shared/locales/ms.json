@@ -67,7 +67,7 @@
   "Name or email": "Nama atau e-mel",
   "Email (optional)": "E-mel (pilihan)",
   "This person is already saved.": "Orang ini sudah disimpan.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Simpan kenalan agar mudah dicari semasa menambah peserta. Mesyuarat sedia ada tidak berubah.",
+  "New attendees are saved here automatically after each meeting.": "Peserta baharu disimpan di sini secara automatik selepas setiap mesyuarat.",
   "On the calendar invite": "Dalam jemputan kalendar",
   "Listed in the last meeting in this series": "Tersenarai dalam mesyuarat terakhir siri ini",
   "Listed in {listed} of the last {total} meetings in this series": "Tersenarai dalam {listed} daripada {total} mesyuarat terakhir siri ini",

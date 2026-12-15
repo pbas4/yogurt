@@ -67,7 +67,7 @@
   "Name or email": "Name oder E-Mail",
   "Email (optional)": "E-Mail (optional)",
   "This person is already saved.": "Diese Person ist bereits gespeichert.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Speichere Personen, um sie schnell als Teilnehmer hinzuzufügen. Bestehende Besprechungen bleiben unverändert.",
+  "New attendees are saved here automatically after each meeting.": "Neue Teilnehmende werden nach jedem Meeting automatisch hier gespeichert.",
   "On the calendar invite": "In der Kalendereinladung",
   "Listed in the last meeting in this series": "Beim letzten Termin dieser Serie aufgeführt",
   "Listed in {listed} of the last {total} meetings in this series": "Bei {listed} der letzten {total} Termine dieser Serie aufgeführt",

@@ -67,7 +67,7 @@
   "Name or email": "Имя или электронная почта",
   "Email (optional)": "Почта (необязательно)",
   "This person is already saved.": "Этот человек уже сохранён.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Сохраните контакты, чтобы быстро находить их при добавлении участников. Существующие встречи не изменятся.",
+  "New attendees are saved here automatically after each meeting.": "После каждой встречи здесь автоматически сохраняются новые участники.",
   "On the calendar invite": "В приглашении календаря",
   "Listed in the last meeting in this series": "В списке участников последней встречи этой серии",
   "Listed in {listed} of the last {total} meetings in this series": "В списках участников {listed} из последних {total} встреч этой серии",

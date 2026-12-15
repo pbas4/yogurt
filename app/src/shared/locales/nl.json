@@ -67,7 +67,7 @@
   "Name or email": "Naam of e-mailadres",
   "Email (optional)": "E-mailadres (optioneel)",
   "This person is already saved.": "Deze persoon is al opgeslagen.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Sla mensen op om ze snel als deelnemer toe te voegen. Bestaande vergaderingen blijven ongewijzigd.",
+  "New attendees are saved here automatically after each meeting.": "Nieuwe deelnemers worden hier na elke vergadering automatisch opgeslagen.",
   "On the calendar invite": "Op de agenda-uitnodiging",
   "Listed in the last meeting in this series": "Vermeld bij de laatste vergadering in deze reeks",
   "Listed in {listed} of the last {total} meetings in this series": "Vermeld bij {listed} van de laatste {total} vergaderingen in deze reeks",

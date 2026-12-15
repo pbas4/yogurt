@@ -67,7 +67,7 @@
   "Name or email": "Tên hoặc email",
   "Email (optional)": "Email (không bắt buộc)",
   "This person is already saved.": "Người này đã được lưu.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Lưu danh bạ để dễ tìm khi thêm người tham dự. Các cuộc họp hiện có sẽ không thay đổi.",
+  "New attendees are saved here automatically after each meeting.": "Người tham dự mới được tự động lưu tại đây sau mỗi cuộc họp.",
   "On the calendar invite": "Có tên trong lời mời trên lịch",
   "Listed in the last meeting in this series": "Có tên trong danh sách cuộc họp gần nhất của chuỗi này",
   "Listed in {listed} of the last {total} meetings in this series": "Có tên trong danh sách của {listed} trên {total} cuộc họp gần nhất của chuỗi này",

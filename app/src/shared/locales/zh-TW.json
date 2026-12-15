@@ -67,7 +67,7 @@
   "Name or email": "姓名或電子郵件",
   "Email (optional)": "電子郵件（選填）",
   "This person is already saved.": "已儲存此人。",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "儲存聯絡人，方便新增與會者時快速查找。現有會議不會變更。",
+  "New attendees are saved here automatically after each meeting.": "每次會議結束後，新的與會者都會自動儲存在這裡。",
   "On the calendar invite": "在行事曆邀請中",
   "Listed in the last meeting in this series": "列在此系列上次會議的與會者名單中",
   "Listed in {listed} of the last {total} meetings in this series": "在此系列最近 {total} 次會議中，有 {listed} 次列在與會者名單中",

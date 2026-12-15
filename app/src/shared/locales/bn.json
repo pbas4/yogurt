@@ -67,7 +67,7 @@
   "Name or email": "নাম বা ইমেল",
   "Email (optional)": "ইমেল (ঐচ্ছিক)",
   "This person is already saved.": "এই ব্যক্তিকে আগেই সেভ করা হয়েছে।",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "অংশগ্রহণকারী যোগ করার সময় সহজে খুঁজে পেতে লোকজনকে সেভ করুন। বিদ্যমান মিটিংগুলো অপরিবর্তিত থাকবে।",
+  "New attendees are saved here automatically after each meeting.": "প্রতিটি মিটিংয়ের পরে নতুন অংশগ্রহণকারীদের তথ্য এখানে স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়।",
   "On the calendar invite": "ক্যালেন্ডারের আমন্ত্রণে নাম আছে",
   "Listed in the last meeting in this series": "এই সিরিজের শেষ মিটিংয়ের তালিকায় নাম ছিল",
   "Listed in {listed} of the last {total} meetings in this series": "এই সিরিজের শেষ {total}টি মিটিংয়ের মধ্যে {listed}টির তালিকায় নাম ছিল",

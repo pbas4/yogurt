@@ -67,7 +67,7 @@
   "Name or email": "Nume sau e-mail",
   "Email (optional)": "E-mail (opțional)",
   "This person is already saved.": "Această persoană este deja salvată.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Salvează persoane ca să le găsești ușor când adaugi participanți. Întâlnirile existente rămân neschimbate.",
+  "New attendees are saved here automatically after each meeting.": "Participanții noi sunt salvați automat aici după fiecare întâlnire.",
   "On the calendar invite": "În invitația din calendar",
   "Listed in the last meeting in this series": "Pe lista ultimei întâlniri din această serie",
   "Listed in {listed} of the last {total} meetings in this series": "Pe lista a {listed} dintre ultimele {total} întâlniri din această serie",

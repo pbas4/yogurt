@@ -67,7 +67,7 @@
   "Name or email": "ชื่อหรืออีเมล",
   "Email (optional)": "อีเมล (ไม่บังคับ)",
   "This person is already saved.": "บันทึกบุคคลนี้ไว้แล้ว",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "บันทึกรายชื่อไว้เพื่อให้ค้นหาได้ง่ายเมื่อเพิ่มผู้เข้าร่วม การประชุมที่มีอยู่จะไม่เปลี่ยนแปลง",
+  "New attendees are saved here automatically after each meeting.": "ผู้เข้าร่วมใหม่จะถูกบันทึกไว้ที่นี่โดยอัตโนมัติหลังการประชุมแต่ละครั้ง",
   "On the calendar invite": "มีชื่อในคำเชิญของปฏิทิน",
   "Listed in the last meeting in this series": "มีชื่อในการประชุมครั้งล่าสุดของชุดนี้",
   "Listed in {listed} of the last {total} meetings in this series": "มีชื่อในการประชุม {listed} จาก {total} ครั้งล่าสุดของชุดนี้",

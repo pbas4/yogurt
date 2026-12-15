@@ -67,7 +67,7 @@
   "Name or email": "الاسم أو البريد الإلكتروني",
   "Email (optional)": "البريد الإلكتروني (اختياري)",
   "This person is already saved.": "هذا الشخص محفوظ بالفعل.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "احفظ الأشخاص للعثور عليهم بسرعة عند إضافة المشاركين. لن تتغير الاجتماعات الحالية.",
+  "New attendees are saved here automatically after each meeting.": "يُحفظ المشاركون الجدد هنا تلقائيًا بعد كل اجتماع.",
   "On the calendar invite": "ضمن دعوة التقويم",
   "Listed in the last meeting in this series": "ورد اسمه في قائمة آخر اجتماع في هذه السلسلة",
   "Listed in {listed} of the last {total} meetings in this series": "ورد اسمه في قوائم {listed} من آخر {total} اجتماعات في هذه السلسلة",

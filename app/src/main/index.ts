@@ -18,7 +18,7 @@ import { uploadedAudio } from './audioUpload'
 import { hookRendererErrors } from './rendererErrors'
 import { hookSearch } from './searchIpc'
 import { searchThread } from './searchThread'
-import { attendeeHistory, removePerson, resolvePeople, savedPeople, savePerson } from './people'
+import { attendeeHistory, removePerson, resolvePeople, savedPeople, saveMeetingPeople, savePerson } from './people'
 import { createFolderSuggestions } from './folderSuggestions'
 import { speakerColor } from '../shared/speakerColors'
 import { createNotificationPermission } from './notificationPermission'
@@ -66,7 +66,7 @@ import { fakeMeasure, fakeParakeetMeasure, fakeParakeetTry, measureParakeet, mea
 import { killStale, parakeetServerPath, vadModelPath, whisperServerPath } from './asr/server'
 import { asrKillSwitch, needsWhisper } from './asr/parakeet'
 import { createRereads } from './asr/reread'
-import { openStore, type Store } from './store'
+import { openStore, type Person, type Store } from './store'
 import { calendars, eventIds, linkMissLine, matchesEvent, setCalendarEnabled, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createCalendarWatch, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, type CalEvent } from './calendar'
 import { createCalendarLinks } from './calendarLink'
 import { getCalendar } from './calendarLink/get'
@@ -942,6 +942,14 @@ app.whenReady().then(() => {
     changed: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id); win?.webContents.send('meetings:changed'); notes.applyPeople(id) },
     onStart: onMeetingStart, onStop: onMeetingStop, onCapture: onCaptureStart, onBind: onMeetingBound, micPids: (app) => micPidsNow(app),
   })
+  const saveParticipants = (id: string, previous?: Person[]) => {
+    try {
+      if (saveMeetingPeople(store, id, [me(), macName()], previous)) win?.webContents.send('meetings:changed')
+    } catch (e) { console.warn('Could not save meeting participants to People', e) }
+  }
+  onMeetingStopSaved(({ id }) => {
+    void callNames.finished(id).then(() => saveParticipants(id))
+  })
   if (process.platform === 'darwin' || process.platform === 'win32') callWindowOf = (id) => callNames.callWindow(id)
   if (process.platform === 'darwin' || process.platform === 'win32') lookForCallOf = (app, back) => callNames.lookForCall(app, back)
   // Windows and Linux: whisper left the graphics card in a meeting, so the speed check (timed with it) runs again next start
@@ -1598,7 +1606,10 @@ app.whenReady().then(() => {
     ownEmails: store.ownEmails(), ownNames: [me(), macName()],
   }))
   ipcMain.handle('meetings:change-attendee', (_e, id: unknown, action: unknown, person: unknown, index: unknown) => {
-    if (!isId(id) || !changeAttendee(id, action, person, index)) return false
+    if (!isId(id)) return false
+    const previous = action === 'add' ? store.meeting(id)?.attendees : undefined
+    if (!changeAttendee(id, action, person, index)) return false
+    if (previous) saveParticipants(id, previous)
     notes.applyPeople(id)
     return true
   })

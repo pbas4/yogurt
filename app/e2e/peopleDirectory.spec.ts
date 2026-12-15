@@ -3,6 +3,41 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+test('save each attendee once when the call ends, including late call names and manual additions', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'yogurt-auto-people-'))
+  const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
+    ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: profile, YOGURT_FAKE_AX: 'granted',
+  } })
+  try {
+    const page = await app.firstWindow()
+    await expect(page.getByTestId('home')).toBeVisible()
+    const id = await page.evaluate(async () => {
+      const { directory, meetings, settings } = window.yogurt
+      await settings.setSummaryTiming('manual')
+      await directory.save(null, { name: 'Bo Park', email: null })
+      const id = await meetings.createFolderNote()
+      await meetings.setAttendees(id, [{ name: 'Ann Lee', email: 'ann@example.test' }, { name: 'Dana', email: null }])
+      await meetings.startPrepared(id)
+      return id
+    })
+    await expect.poll(() => page.evaluate(id => window.yogurt.transcript.get(id), id), { timeout: 20_000 }).not.toHaveLength(0)
+    await page.evaluate(() => window.yogurt.nav.go('/settings/people'))
+    await expect(page.getByTestId('settings-page-people')).toContainText('New attendees are saved here automatically after each meeting.')
+    const rows = page.getByTestId('directory-person')
+    await expect(rows).toHaveCount(1)
+    await page.evaluate(id => window.yogurt.meetings.stop(id), id)
+    await expect(rows).toHaveCount(4, { timeout: 15_000 })
+    await expect(rows).toContainText(['Ann Lee', 'Bo Park', 'Cy Dao', 'Dana'])
+    await page.evaluate(async id => {
+      const { meetings } = window.yogurt
+      await meetings.changeAttendee(id, 'add', { name: 'Another', email: null })
+      await meetings.changeAttendee(id, 'add', { name: 'DANA', email: null })
+    }, id)
+    await expect(rows).toHaveCount(5)
+    await expect(rows.filter({ hasText: 'Another' })).toHaveCount(1)
+  } finally { await app.close(); rmSync(profile, { recursive: true, force: true }) }
+})
+
 test('save a local contact, select invitees and historical attendees, and edit contacts independently', async () => {
   const profile = mkdtempSync(join(tmpdir(), 'yogurt-people-'))
   const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
@@ -80,7 +115,8 @@ test('save a local contact, select invitees and historical attendees, and edit c
     await name.press('Enter')
     await directory.getByRole('button', { name: 'Remove Renamed Contact' }).click()
     await directory.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect(rows).toHaveCount(1)
+    await expect(rows).toHaveCount(2)
+    await expect(rows).toContainText(['Name Only', 'Series Guest'])
     await page.getByTestId('settings-close').click()
     await page.getByTestId('note-attendees').click()
     await expect(attendees).toContainText('Saved Contact')

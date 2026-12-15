@@ -67,7 +67,7 @@
   "Name or email": "Όνομα ή email",
   "Email (optional)": "Email (προαιρετικό)",
   "This person is already saved.": "Αυτό το άτομο έχει ήδη αποθηκευτεί.",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "Αποθηκεύστε άτομα για να τα βρίσκετε εύκολα όταν προσθέτετε συμμετέχοντες. Οι υπάρχουσες συναντήσεις δεν αλλάζουν.",
+  "New attendees are saved here automatically after each meeting.": "Οι νέοι συμμετέχοντες αποθηκεύονται αυτόματα εδώ μετά από κάθε συνάντηση.",
   "On the calendar invite": "Στην πρόσκληση ημερολογίου",
   "Listed in the last meeting in this series": "Στη λίστα της τελευταίας συνάντησης αυτής της σειράς",
   "Listed in {listed} of the last {total} meetings in this series": "Στη λίστα {listed} από τις τελευταίες {total} συναντήσεις αυτής της σειράς",

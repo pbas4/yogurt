@@ -67,7 +67,7 @@
   "Name or email": "名前またはメールアドレス",
   "Email (optional)": "メールアドレス（任意）",
   "This person is already saved.": "この人はすでに保存されています。",
-  "Save people for quick access when adding attendees. Existing meetings stay unchanged.": "連絡先を保存しておくと、出席者を追加するときにすぐに見つけられます。既存の会議には影響しません。",
+  "New attendees are saved here automatically after each meeting.": "会議が終わるたびに、新しい参加者がここに自動で保存されます。",
   "On the calendar invite": "カレンダーの招待に記載",
   "Listed in the last meeting in this series": "このシリーズの前回の会議の出席者リストに記載",
   "Listed in {listed} of the last {total} meetings in this series": "このシリーズの直近{total}回の会議のうち{listed}回の出席者リストに記載",
