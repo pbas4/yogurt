@@ -17,7 +17,24 @@ def eligible(db, vault):
         "SELECT name,value FROM assistant_config WHERE name IN ('vault','access')")}
     if config.get("vault") != str(vault.resolve()):
         raise ValueError("Selected vault does not match the approval destination")
-    policy = config["access"]
+    policy = config.get("access")
+    # Never infer a wider scope from absent or malformed settings.
+    if not (isinstance(policy, dict)
+            and isinstance(policy.get("excluded"), list)
+            and all(isinstance(f, str) and re.fullmatch(r"[\w-]{1,64}", f, re.ASCII)
+                    for f in policy["excluded"])
+            and all(isinstance(policy.get(k), str) and
+                    (not policy[k] or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", policy[k]))
+                    for k in ("from", "until"))):
+        raise ValueError("Check and save AI app permissions in Yogurt Local before retrying")
+    try:
+        for key in ("from", "until"):
+            if policy[key]:
+                dt.date.fromisoformat(policy[key])
+        if policy["until"] and policy["from"] > policy["until"]:
+            raise ValueError
+    except ValueError as error:
+        raise ValueError("Check the date range in AI app permissions") from error
     excluded = set(policy["excluded"])
     result = {}
     for mid, start in db.execute("""

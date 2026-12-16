@@ -71,7 +71,7 @@ beforeEach(() => {
   meeting = { id: `resume-fixture-${++fixtureNumber}`, title: 'Resume fixture', startedAt: Date.now() - 60_000, endedAt: Date.now(), eventId: null, app: null, attendees: [], state: 'stopped', language: null, titleSource: 'calendar' }
   notes = { meetingId: meeting.id, mine: '', enhanced: null, edited: false, status: 'writing', draft: '', peopleChanged: false }
   requested = undefined; session.stopped = undefined
-  vi.stubGlobal('document', { getElementById: () => ({ nodeType: 1 }), dispatchEvent: vi.fn() })
+  vi.stubGlobal('document', { querySelector: () => null, getElementById: () => ({ nodeType: 1 }), dispatchEvent: vi.fn() })
   transcriptGet.mockResolvedValue([])
   resume.mockImplementation(async () => {
     meeting = { ...meeting, state: 'recording', endedAt: null }; session.stopped = undefined; meetingChanged()
@@ -129,7 +129,7 @@ it('reports a rejected cancellation as a failed action without claiming recordin
 
 it('waits for the recording note to be visible before mounting the Ask dialog into it', async () => {
   meeting.state = 'recording'; requested = undefined
-  vi.stubGlobal('document', { getElementById: () => ({ nodeType: 1 }), dispatchEvent: vi.fn() })
+  vi.stubGlobal('document', { querySelector: () => null, getElementById: () => ({ nodeType: 1 }), dispatchEvent: vi.fn() })
   await render(); await render()
   const area = {} as HTMLDivElement
   const ref = find(tree, 'note-reading-area')!.props.ref as { current: HTMLDivElement } | ((node: HTMLDivElement) => void)
@@ -370,7 +370,7 @@ it('asks before replacing an edited summary even while it is writing', async () 
   expect(resume).toHaveBeenCalledExactlyOnceWith(meeting.id)
 })
 
-it.each(['body', 'recorder', 'tabs', 'menu', 'other'])('the Summary handoff after Stop respects focus in %s', async target => {
+it.each(['body', 'recorder', 'tabs', 'menu', 'opening-menu', 'portal', 'other'])('the Summary handoff after Stop respects focus in %s', async target => {
   vi.useFakeTimers(); motionMode.reduced = false
   meeting.state = 'recording'; notes = { ...notes, status: 'idle' }
   await render(); await render()
@@ -378,8 +378,13 @@ it.each(['body', 'recorder', 'tabs', 'menu', 'other'])('the Summary handoff afte
   meeting = { ...meeting, state: 'stopped' }; meetingChanged()
   notesChanged({ ...notes, status: 'writing' })
   await render(); await render()
-  const focus = vi.fn(), body = {}, active = target === 'body' ? body : { closest: (selector: string) => target === 'recorder' && selector === '#workspace-actions' ? {} : null }
-  Object.assign(document, { body, activeElement: active })
+  const focus = vi.fn(), body = { closest: () => null }
+  const active = ['body', 'portal'].includes(target) ? body : { closest: (selector: string) => {
+    if (selector === '[aria-haspopup="menu"]' && target === 'opening-menu') return {}
+    return ['recorder', 'opening-menu'].includes(target) && selector === '#workspace-actions' ? {} : null
+  } }
+  Object.assign(document, { body, activeElement: active, querySelector: (selector: string) =>
+    target === 'portal' && selector === '[role="menu"]' ? {} : null })
   const tabs = find(tree, 'note-primary-tabs')!.props.ref as { current: unknown }
   tabs.current = { contains: () => target === 'tabs' }
   ;(find(tree, 'note-summary-tab')!.props.ref as { current: unknown }).current = { focus }

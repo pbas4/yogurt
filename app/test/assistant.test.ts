@@ -155,12 +155,15 @@ test('match a summary to the actual assigned transcript sentence, keep dismissed
   })
   scan(s, 'Pol')
   const list = report(s).items
-  expect(list).toHaveLength(2)
+  expect(list).toHaveLength(1)
   expect(list[0].sources[0]).toMatchObject({ at: 8200, quote, origin: 'Transcript' })
-  changeItem(s, list[1].key, 'Dismissed')
-  s.setNotes(m.id, { enhanced: '## My action items\n- [ ] Draft a plan' })
+  expect(list[0].sources[0].reason).toBe('Request addressed to you')
+  changeItem(s, list[0].key, 'Dismissed')
+  s.setNotes(m.id, {
+    enhanced: '## My action items\n- [ ] Review the component guidelines by Thursday.\n- [ ] Draft a plan',
+  })
   scan(s, 'Pol')
-  expect(report(s).items.some((i) => i.text === 'Draft a plan')).toBe(false)
+  expect(report(s).items).toHaveLength(0)
   s.setPrivate(m.id, true)
   expect(report(s).items).toHaveLength(0)
 })
@@ -169,7 +172,12 @@ test('tentative statements, other owners, checked tasks and invented due dates d
   const s = example(),
     m = s.createMeeting({ ...event, ...stop })
   s.addSegments(
-    ['I will not do the migration.', "I'll probably attend.", 'I will check if we can reschedule.'].map((text, i) => ({
+    [
+      'I will not do the migration.',
+      "I'll probably attend.",
+      'I will check if we can reschedule.',
+      'I will review the calendar integration.',
+    ].map((text, i) => ({
       meetingId: m.id,
       track: 'me' as const,
       speaker: 'me',
@@ -183,6 +191,195 @@ test('tentative statements, other owners, checked tasks and invented due dates d
       '## My action items\n- [x] Already done\n- [ ] Sam: Deploy code\n## Decisions\n- Proposed a new design\n- Approve the plan?',
   })
   scan(s, 'Pol')
-  expect(report(s).items.map((i) => i.text)).toEqual(['check if we can reschedule.'])
+  expect(report(s).items.map((i) => i.text)).toEqual(['review the calendar integration.'])
   expect(report(s).items[0].due).toBe('')
+})
+
+test('only specific follow-ups with original evidence enter the inbox and digest', async () => {
+  const { scan, report } = await import('../src/main/assistant/insights')
+  const { digest } = await import('../src/shared/assistant')
+  const s = example()
+  const { id } = s.createMeeting({ ...event, ...stop })
+  s.addSegments([
+    ...[
+      "I'll share my screen.",
+      "I'll check that tomorrow.",
+      "I'll send it to you.",
+      "I'll see you next week.",
+      'I will review the security plan if needed.',
+      "I'll try to finish the release notes.",
+      "I'll send the release notes. Actually, don't do that.",
+      "I'll review CRM-472.",
+    ].map((text, index) => ({
+      meetingId: id,
+      speaker: 'me',
+      track: 'me' as const,
+      text,
+      startMs: index * 1000,
+      endMs: index * 1000 + 900,
+    })),
+    {
+      meetingId: id,
+      speaker: 'Sam',
+      track: 'them',
+      text: "I'll publish the migration guide.",
+      startMs: 8200,
+      endMs: 9200,
+    },
+    {
+      meetingId: id,
+      speaker: 'Sam',
+      track: 'them',
+      text: 'Pol, please do not deploy the mobile build.',
+      startMs: 9300,
+      endMs: 10000,
+    },
+  ])
+  s.setNotes(id, {
+    enhanced:
+      '## My action items\n- [ ] Publish the migration guide.\n- [ ] Deploy the mobile build.\n- [ ] Review CRM-472 by Friday.\n- [ ] Schedule the release demo.',
+    mine: '- [ ] Follow up on it\n- [ ] Maybe do a workshop\n- [x] Send workshop notes\n- [ ] Book a workshop room',
+  })
+  scan(s, 'Pol')
+  const { items, meetings } = report(s)
+  expect(items.map((i) => i.text)).toEqual(['review CRM-472.', 'Book a workshop room'])
+  expect(items[0].sources[0]).toMatchObject({
+    reason: 'Your spoken commitment',
+    at: 7000,
+    quote: "I'll review CRM-472.",
+  })
+  expect(items[1].sources[0]).toMatchObject({ reason: 'Your unchecked note', at: null, origin: 'My notes' })
+  expect(digest(meetings, items, event.startedAt)).not.toContain('migration guide')
+  expect(s.db.prepare('select count(*) n from assistant_tracked').get()?.n).toBe(0)
+})
+
+test('a same-name attendee invalidates a request previously attributed by first name', async () => {
+  const { scan, report } = await import('../src/main/assistant/insights')
+  const s = example()
+  const { id } = s.createMeeting({ ...event, ...stop })
+  s.addSegments([
+    {
+      meetingId: id,
+      speaker: 'Sam',
+      track: 'them',
+      text: 'Pol, please publish the migration guide.',
+      startMs: 0,
+      endMs: 2000,
+    },
+  ])
+  s.setNotes(id, { enhanced: '## Action items\n- Pol: Publish the migration guide.' })
+  scan(s, 'Pol')
+  expect(report(s).items).toHaveLength(1)
+  s.db.prepare('UPDATE meetings SET attendees=? WHERE id=?').run(JSON.stringify([{ name: 'Pol Two', email: null }]), id)
+  scan(s, 'Pol')
+  expect(report(s).items).toEqual([])
+})
+
+test('checked personal notes suppress a matching spoken promise without filing or completing any task', async () => {
+  const { scan, report } = await import('../src/main/assistant/insights')
+  const s = example()
+  const { id } = s.createMeeting({ ...event, ...stop })
+  s.addSegments([
+    {
+      meetingId: id,
+      speaker: 'me',
+      track: 'me',
+      text: "I'll publish the migration guide.",
+      startMs: 1000,
+      endMs: 2200,
+    },
+  ])
+  s.setNotes(id, { mine: '- [x] Publish the migration guide' })
+  scan(s, 'Pol')
+  expect(report(s).items).toEqual([])
+  expect(s.db.prepare('select count(*) n from assistant_tracked').get()?.n).toBe(0)
+})
+
+test('reindexing removes stale suggestions and preserves approvals and dismissals byte for byte', async () => {
+  const { assistantTables } = await import('../src/main/assistant/config')
+  const { scan, report } = await import('../src/main/assistant/insights')
+  const s = example()
+  const { id } = s.createMeeting({ ...event, ...stop })
+  s.setNotes(id, { mine: '- [ ] Send the design proposal\n- [ ] Review CRM-42' })
+  scan(s, 'Pol')
+  const items = report(s).items
+  expect(items).toHaveLength(2)
+  for (const [index, item] of items.entries()) {
+    s.db
+      .prepare('INSERT INTO assistant_tracked VALUES (?,?,?)')
+      .run(id, item.key, JSON.stringify({ handled: true, decision: index ? 'dismissed' : 'approved', at: 10 }))
+  }
+  const receipts = () => s.db.prepare('SELECT * FROM assistant_tracked ORDER BY key').all()
+  const before = receipts()
+  s.db.exec("UPDATE assistant_config SET value='true' WHERE name='actionEvidenceIndexed'; UPDATE assistant_cache SET data='{}'")
+  assistantTables(s.db)
+  expect(scan(s, 'Pol')).toBe(1)
+  expect(receipts()).toEqual(before)
+  expect(report(s).items).toEqual([])
+  assistantTables(s.db)
+  expect(scan(s, 'Pol')).toBe(0)
+})
+
+test('acknowledged promises keep the actual quote and time, while retractions invalidate summary evidence too', async () => {
+  const { scan, report } = await import('../src/main/assistant/insights')
+  const s = example()
+  const { id } = s.createMeeting({ ...event, ...stop })
+  const lines = [
+    "I'll open a pull request for CRM-482.",
+    "I'll send the report.",
+    "Yes, I'll send the final budget by Friday.",
+    "I'll send the release notes.",
+    'Actually, Sam will do that instead.',
+    "I'll share the meeting link in a second.",
+    "I'll update the deployment plan, I think.",
+  ]
+  s.addSegments(lines.map((text, i) => ({
+    meetingId: id, speaker: 'me', track: 'me' as const, text, startMs: 2000 * i, endMs: 2000 * i + 1500,
+  })))
+  s.setNotes(id, { enhanced: '## Action items\n- Pol: Send the release notes.' })
+  scan(s, 'Pol')
+  const actions = report(s).items.filter((i) => i.kind === 'action')
+  expect(actions.map((a) => a.text).sort()).toEqual([
+    'open a pull request for CRM-482.', 'send the final budget by Friday.', 'send the report.',
+  ])
+  expect(actions.find((a) => a.text.includes('budget'))?.sources[0]).toMatchObject({ at: 4000, quote: lines[2] })
+})
+
+test('only an immediate personal correction retracts the previous promise', async () => {
+  const { spokenEvidence } = await import('../src/main/assistant/actionEvidence')
+  const promise = { track: 'me', text: "I'll send the release notes.", startMs: 1000, endMs: 4000 }
+  const correction = { track: 'me', text: 'Actually, never mind.', startMs: 4500 }
+  const find = (line: typeof correction & { speaker?: string }) =>
+    spokenEvidence([promise, line], []).find('Send the release notes')
+  expect(find(correction)).toBeUndefined()
+  // A repeated quote must not resurrect the same withdrawn task.
+  const again = { ...promise, startMs: 4100, endMs: 4400 }
+  expect([...spokenEvidence([promise, again, correction], []).entries]).toEqual([])
+  expect([...spokenEvidence([promise, correction, { ...again, startMs: 5000, endMs: 7000 }], []).entries]).toHaveLength(1)
+  expect(find({ ...correction, track: 'them' })).toBeDefined()
+  expect(find({ ...correction, speaker: 'Speaker 2' })).toBeDefined()
+  expect(find({ ...correction, startMs: 60000 })).toBeDefined()
+  expect(find({ ...correction, text: 'Actually, Sam will review the design instead.' })).toBeDefined()
+})
+
+test('short promises still require a concrete deliverable and exclude in-call or tentative work', async () => {
+  const { spokenEvidence } = await import('../src/main/assistant/actionEvidence')
+  for (const text of [
+    "I'll send that.", "I'll open the settings window.", "I'll open my email.",
+    "I'll share the meeting link in a moment.", "I'll send the report, I guess.",
+    "Maybe, I'll send the report.", "I'll create a ticket for that.",
+  ]) {
+    expect([...spokenEvidence([{ track: 'me', startMs: 0, text }], []).entries], text).toEqual([])
+  }
+})
+
+test('a fresh profile persists the effective access policy and setup never overwrites restrictions', async () => {
+  const { assistantTables, put, read } = await import('../src/main/assistant/config')
+  const { defaultAccess } = await import('../src/shared/access')
+  const s = example()
+  expect(read(s.db, 'access', null)).toEqual(defaultAccess)
+  const restricted = { ...defaultAccess, transcripts: false, excluded: ['private'] }
+  put(s.db, 'access', restricted)
+  assistantTables(s.db)
+  expect(read(s.db, 'access', null)).toEqual(restricted)
 })

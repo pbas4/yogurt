@@ -63,7 +63,7 @@ test('Accept checks the vault, resolves possible duplicates and queues only dist
       const {id} = (await y.meetings.cards({limit:1}))[0]
       await y.publish.vault(true)
       await y.publish.configure({author:'Ava',jira:'https://jira.example.test'})
-      await y.notes.setEnhanced(id,'## My action items\n- [ ] Review CRM-42\n- [ ] Send feedback',1)
+      await y.notes.setMine(id,'## My action items\n- [ ] Review CRM-42\n- [ ] Send feedback',1)
       return id
     })
     await page.getByTestId('nav-actions').click()

@@ -222,7 +222,7 @@ test('the notes are written with the names from the call', async () => {
   } finally { await app.close() }
 })
 
-test('edits to the enhanced notes are saved; Write again asks first, then writes them again', async () => {
+test('Write again preserves saved edits until the preview is applied', async () => {
   const { app, page } = await launch()
   try {
     const id = await record(app, page)
@@ -253,11 +253,15 @@ test('edits to the enhanced notes are saved; Write again asks first, then writes
     await page.getByTestId('note-regenerate-input').press('Enter')
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'writing', { timeout: 30_000 })
     await expect(page.getByTestId('note-summary-rim')).toHaveCount(0)
-    await expect(editor.locator('h2').first()).not.toHaveText('Launch plan (moved)')
+    await expect(editor.locator('h2').first()).toHaveText('Launch plan (moved)')
     await expect(editor).toHaveAttribute('aria-readonly', 'true')
     await expect(page.locator('.summary-result')).toHaveCSS('opacity', '1')
     await expect(page.locator('.summary-outline')).toHaveCount(0)
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+    await expect(page.getByTestId('summary-preview')).toContainText('Launch plan')
+    expect((await notesOf(page, id)).enhanced).toContain('## Launch plan (moved)')
+    expect((await notesOf(page, id)).edited).toBe(true)
+    await page.getByTestId('summary-version-apply').click()
     await expect(editor.locator('h2').first()).toHaveText('Launch plan')
     expect((await notesOf(page, id)).edited).toBe(false)
   } finally { await app.close() }

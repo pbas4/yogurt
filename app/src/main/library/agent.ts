@@ -92,7 +92,7 @@ export async function runAgent(o: { tools: AskTools; model: AgentModel; question
   // Date recaps share space fairly: every available summary gets a source, or we ask for a shorter period.
   const packPeriod = async (head: ToolResult, budget: number) => {
     const output = { meetings_without_summaries: head.meetings?.filter(m => !head.items.some(i => i.meetingId === m.id)) ?? [],
-      sources: head.items.map((item, i) => ({ n: i + 1, meeting_id: item.meetingId, title: item.title, date: new Date(item.startedAt).toISOString(), at_ms: null, text: '' })), note: '' }
+      sources: head.items.map((item, i) => ({ n: i + 1, meeting_id: item.meetingId, title: item.title, date: new Date(item.startedAt).toISOString(), day: new Date(item.startedAt).toLocaleDateString('en-US', { weekday: 'long' }), at_ms: null, text: '' })), note: '' }
     const base = (await count([JSON.stringify(output)]))[0]
     let allowance = Math.min(RESULT_TOKENS - 80, Math.floor((budget - base - 80) / Math.max(1, head.items.length)))
     while (allowance >= 64) {
@@ -226,13 +226,21 @@ export async function runAgent(o: { tools: AskTools; model: AgentModel; question
       history = result.history
       result.text = normalizeCitations(result.text, sources)
       if (!result.calls.length || final) {
-        if (!result.text.trim()) {
+        // shortcut: recognize English absence replies alongside the existing English question parsing.
+        const absent = /\b(?:don't|do not|doesn't|does not) (?:hold|contain|include|provide)\b|\b(?:cannot|can't|couldn't) (?:find|answer)\b/i.test(result.text)
+        // A date recap already has verified summaries. If the model overlooks
+        // all of them, use the same single retry as for an empty answer.
+        const missedRecap = recap && absent && !citedIn(result.text).length && sources.length > 0
+        if (!result.text.trim() || missedRecap) {
           if (!recovering && (searched || final && sources.length > 0) && clock() - start < budget && remaining >= 200) {
             recovering = true
-            priorPartial = streamed
+            priorPartial = missedRecap ? '' : streamed
             if (!priorPartial.trim()) o.onReset?.()
             remaining -= result.written + 100 + taskTokens
-            history = [...history, { type: 'user', text: 'The last response did not contain an answer. Write a plain answer now using the initial summaries and every source already read. Do not emit thinking, control tags or tool calls. If the completed searches found no answer, say so briefly.\n' + task }, { type: 'model', response: [] }]
+            const retry = recap
+              ? 'The date filter found matching summaries in initial_sources. Summarize the events in those sources and cite their numbers. Use only those summaries. Do not call tools.'
+              : 'The last response did not contain an answer. Write a plain answer now using the initial summaries and every source already read. Do not emit thinking, control tags or tool calls. If the completed searches found no answer, say so briefly.'
+            history = [...history, { type: 'user', text: retry + '\n' + task }, { type: 'model', response: [] }]
             continue
           }
           if (!streamed.trim() && !priorPartial.trim()) o.onReset?.()
@@ -247,8 +255,6 @@ export async function runAgent(o: { tools: AskTools; model: AgentModel; question
           history = [...history, { type: 'user', text: 'Search for the requested information before answering or concluding it is missing. Use the previous question and current meeting IDs for a follow-up. Choose topic keywords or the parsed date range, not an unrelated date.\n' + task }, { type: 'model', response: [] }]
           continue
         }
-        // shortcut: recognize English absence replies alongside the existing English question parsing.
-        const absent = /\b(?:don't|do not|doesn't|does not) (?:hold|contain|include|provide)\b|\b(?:cannot|can't|couldn't) (?:find|answer)\b/i.test(result.text)
         const unread = unreadContext()
         if ((!final || head.scoped) && (searched || head.scoped) && unread && absent && !cited.size && rounds < AGENT_ROUNDS && remaining - result.written - 100 >= 400 && !exploring.aborted && clock() - start < budget - 10000) {
           supplemented = true

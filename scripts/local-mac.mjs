@@ -69,7 +69,7 @@ if (import.meta.main) {
   pnpm('install', '--frozen-lockfile')
   node('--test', 'scripts/check-upstream.test.mjs', 'scripts/local-mac.test.mjs')
   pnpm('-r', 'typecheck')
-  pnpm('-C', 'app', 'test', 'test/assistant.test.ts', 'test/assistantExports.test.ts', 'test/mcpAccess.test.ts',
+  pnpm('-C', 'app', 'test', 'test/assistant.test.ts', 'test/meetingRules.test.ts', 'test/assistantExports.test.ts', 'test/mcpAccess.test.ts',
     'test/privateMeetings.test.ts', 'test/meetingEdits.test.ts', 'test/bookmarks.test.ts', 'test/summaryComparison.test.ts',
     'test/widgetModel.test.ts', 'test/peopleDirectory.test.ts', 'test/summaryTemplates.test.ts', 'test/enhance.test.ts',
     'test/notes.test.ts', 'test/backup.test.ts', 'test/updates.test.ts', 'test/localProfile.test.ts', 'test/i18n-tables.test.ts',

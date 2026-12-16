@@ -99,13 +99,16 @@ test('the compact start offer follows appearance and stays open after interactio
 })
 
 test('an untouched start offer dismisses after twelve seconds and stays quiet for that meeting', async () => {
-  const { app } = await launch()
+  const { app, page } = await launch()
   try {
+    // Freeze the shared renderer clock before creating the card. Advancing it
+    // after mount can fire the actual dismissal before the first assertion.
+    await page.clock.install({ time: 0 })
+    await page.clock.pauseAt(60_000)
     const ev = event()
     await signals(app, { micApps: [zoom], events: [ev] })
     const p = await card(app)
     await p.mouse.move(-10, -10)
-    await p.clock.install({ time: 0 }); await p.clock.pauseAt(60_000); await p.reload()
     await expect(p.getByTestId('prompt')).toHaveAttribute('data-paused', 'false')
     await p.clock.fastForward(11_999)
     expect(p.isClosed()).toBe(false)

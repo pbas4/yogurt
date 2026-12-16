@@ -10,6 +10,35 @@ const fake = <T>(app: ElectronApplication, fn: string, arg?: unknown): Promise<T
 
 test.skip(process.platform === 'linux', 'dictation is Mac and Windows only')
 
+// The fake session supplies its own samples. Keep both permission and audio
+// capture inside this disposable Electron process, independent of the host.
+async function fakeMicrophone(app: ElectronApplication, status: 'granted' | 'denied' = 'granted') {
+  await expect.poll(() => app.windows().some(w => w.url().endsWith('#dictation'))).toBe(true)
+  const pill = app.windows().find(w => w.url().endsWith('#dictation'))!
+  await pill.evaluate(() => { navigator.mediaDevices.getUserMedia = () => new Promise<MediaStream>(() => {}) })
+  await app.evaluate(({ systemPreferences }, state) => {
+    systemPreferences.getMediaAccessStatus = () => state
+  }, status)
+  return pill
+}
+
+test('denied microphone access shows the dictation error without saving an item', async () => {
+  test.skip(process.platform !== 'darwin', 'macOS permission check')
+  const userData = mkdtempSync(join(tmpdir(), 'yogurt-dictation-denied-'))
+  const app = await electron.launch({ args: [main], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: userData } })
+  try {
+    const page = await app.firstWindow()
+    await expect(page.getByTestId('home')).toBeVisible()
+    await openFromCorner(page, 'settings-open', 'dictation')
+    await page.getByTestId('dictation-toggle').click()
+    const pill = await fakeMicrophone(app, 'denied')
+    await fake(app, 'dictationTap')
+    await expect(pill.getByTestId('dictation-pill')).toHaveAttribute('data-state', 'error')
+    await expect(pill.getByTestId('dictation-pill')).toContainText('Allow microphone access to dictate.')
+    await expect(page.getByTestId('dictation-item')).toHaveCount(0)
+  } finally { await app.close() }
+})
+
 test('dictation is off until turned on, keeps the shortcut picked, and lists what was dictated', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'yogurt-dictation-'))
   const app = await electron.launch({ args: [main], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: userData } })
@@ -106,6 +135,7 @@ test('dictation is off until turned on, keeps the shortcut picked, and lists wha
 
     // a dictation lands in Recent dictations
     await expect(page.getByTestId('dictation-history')).toContainText('Your dictations appear here.')
+    await fakeMicrophone(app)
     await fake(app, 'dictate', 2)
     await expect(page.getByTestId('dictation-item')).toHaveCount(1)
     await expect(page.getByTestId('dictation-item')).toContainText('please send the quarterly report')
@@ -142,10 +172,7 @@ test('"Show what you\'re saying" is off until turned on, then the pill shows the
     await expect(option).toHaveAccessibleName("Show what you're saying")
     await expect(option).toHaveAccessibleDescription('Your words appear in a small bar while you dictate.')
     await expect(option).toHaveAttribute('aria-checked', 'false')
-    await expect.poll(() => app.windows().some(w => w.url().endsWith('#dictation'))).toBe(true)
-    const pill = app.windows().find(w => w.url().endsWith('#dictation'))!
-    // only the made-up speech below: a noisy room at the real microphone would keep the dots on
-    await pill.evaluate(() => { navigator.mediaDevices.getUserMedia = () => new Promise(() => {}) })
+    const pill = await fakeMicrophone(app)
     const say = async () => {
       await fake(app, 'dictationTap')
       await expect(pill.getByTestId('dictation-pill')).toHaveAttribute('data-state', 'listening')
@@ -174,7 +201,6 @@ test('"Show what you\'re saying" is off until turned on, then the pill shows the
     await say()
     await expect(pill.getByTestId('dictation-words')).toHaveText(/^please send the quarterly report to/)
     await fake(app, 'dictationSay', 1)
-    // (the test computer's own microphone may add to the take, so more words may follow)
     await expect(pill.getByTestId('dictation-words')).toHaveText(/^please send the quarterly report to frigade before thursday/)
     await expect(pill.getByTestId('dictation-wave')).toBeVisible()
     // a pause with dictation still on: the dots that say more is coming fade and the words rest; going on brings them back

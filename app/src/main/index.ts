@@ -937,11 +937,19 @@ app.whenReady().then(() => {
     words: () => cleanJargon(loadSettings(settingsFile).jargon),
     read: (samples, signal, words) => readDictation(samples, { signal, words }), warm: warmDictation,
     quick: (samples, signal) => readDictation(samples, { signal, words: [], quick: true }) })
-  app.on('will-quit', () => dictation.stop())
+  // Keep the main process services in startup order under one shutdown listener.
+  // Register each cleanup as soon as its service is available.
+  const shutdown: Array<() => void> = []
+  app.on('will-quit', () => {
+    for (const stop of shutdown) {
+      try { stop() } catch (error) { console.error('Service shutdown failed', error) }
+    }
+  })
+  shutdown.push(() => dictation.stop())
   const micShortcut = hookMicShortcut(settingsFile)
-  app.on('will-quit', () => micShortcut.stop())
+  shutdown.push(() => micShortcut.stop())
   const openShortcut = hookOpenShortcut({ settingsFile, open: showMain })
-  app.on('will-quit', () => openShortcut.stop())
+  shutdown.push(() => openShortcut.stop())
   // names from the call: the call app is read while a meeting records, and each line of the other side gets the name talking then
   const callNames = hookCallNames({
     store, watch: !caps.callNames ? () => ({ stop() {} }) : isFake() ? fakeCallWatch : helperWatch(helperPath), myNames: () => [me(), macName()],
@@ -1442,7 +1450,7 @@ app.whenReady().then(() => {
   }
   const recordingShortcut = hookRecordingShortcut({ settingsFile, recording: meetingActions.recording,
     start: () => meetingActions.startRecording({}), stop: id => stopMeeting(id, 'shortcut') })
-  app.on('will-quit', () => recordingShortcut.stop())
+  shutdown.push(() => recordingShortcut.stop())
   const importer = meetingImporter({ store, me, app: meetingActions }, () => undefined, () => {})
   const granolaRows = () => store.db.prepare("SELECT source_id, attendees FROM meetings WHERE source = 'import' AND source_id GLOB 'granola:*'").all() as { source_id: string; attendees: string }[]
   hookGranola({
@@ -1466,13 +1474,13 @@ app.whenReady().then(() => {
   const known = (id: unknown): id is string => isId(id) && !!store.meeting(id)
   ipcMain.handle('templates:get', (_e, meetingId: unknown) => {
     if (meetingId !== undefined && !known(meetingId)) throw new Error('Invalid meeting')
-    return store.summaryTemplates(meetingId)
+    return store.templateChoices(meetingId)
   })
   ipcMain.handle('templates:choose', (_e, id: unknown, meetingId: unknown) => {
     if (id !== '' && id !== AUTO_TEMPLATE && !isId(id)) throw new Error('Invalid template')
     if (meetingId !== undefined && (!known(meetingId) || store.meeting(meetingId)?.trashedAt != null)) throw new Error('Invalid meeting')
     store.chooseSummaryTemplate(id, meetingId)
-    return store.summaryTemplates(meetingId)
+    return store.templateChoices(meetingId)
   })
   // Settings can open over a note. Refresh its picker without touching the note or scheduling a rewrite.
   ipcMain.handle('templates:save', (_e, draft: unknown) => {
@@ -1523,7 +1531,7 @@ app.whenReady().then(() => {
     return true
   }
   ipcMain.handle('notes:write-again', (e, id: unknown, note: unknown) => { if (canReview(e, id)) writeAgain(id, note, true) })
-  app.on('will-quit', () => { void notes.stopGists(); engine.dispose() })
+  shutdown.push(() => { void notes.stopGists(); engine.dispose() })
   // an earlier quit or crash may have left parts unjoined: try again now
   const rejoined = rejoinInterrupted(join(userDataDir(), 'meetings'), async dir => {
     const id = basename(dir), meeting = store.meeting(id)
@@ -1547,8 +1555,8 @@ app.whenReady().then(() => {
     transcribeWaiting: () => transcribeWaiting(),
   })
   onMeetingStopSaved(() => void transcribeWaiting())
-  app.on('will-quit', killAllWatches)
-  app.on('will-quit', killAllHelpers)
+  shutdown.push(killAllWatches)
+  shutdown.push(killAllHelpers)
   let flushToken = 0
   const flushRenderer = (): Promise<boolean> => {
     const window = win
@@ -1625,8 +1633,8 @@ app.whenReady().then(() => {
       if (!allowQuit) resumeEditing()
     })
   })
-  app.on('will-quit', stopTranscriptionServer)
-  app.on('will-quit', stopTiming)
+  shutdown.push(stopTranscriptionServer)
+  shutdown.push(stopTiming)
   const reminder = createRecordingReminder(() => recordingReminderOn(loadSettings(settingsFile)))
   onMeetingStart(reminder.started)
   onMeetingStop(reminder.stopped)
@@ -1748,7 +1756,7 @@ app.whenReady().then(() => {
   }
   tidyPrepared(); setInterval(tidyPrepared, 60_000).unref()
   // The companion starts listening only when a phone is paired or Settings starts pairing.
-  app.on('will-quit', () => { void companion?.stop() })
+  shutdown.push(() => { void companion?.stop() })
   const meetingsChanged = () => { win?.webContents.send('meetings:changed'); win?.webContents.send('folders:changed') }
   const companionOn = companionWanted(process.env, isFake())
   // Linux without a secret service: the key is only scrambled on disk (the file is the person's own, mode 600)
@@ -1806,7 +1814,7 @@ app.whenReady().then(() => {
       start: spawnHelperWatch(helperPath, 'calendar-watch'),
       changed: () => { refreshCalendarConsumers(); win?.webContents.send('calendar:events-changed') },
     })
-    app.on('will-quit', () => calendarWatch.stop())
+    shutdown.push(() => calendarWatch.stop())
   }
   ipcMain.handle('calendar:set-enabled', async (_e, id: unknown, enabled: unknown) => {
     if (!await setCalendarEnabled(settingsFile, id, enabled)) return false

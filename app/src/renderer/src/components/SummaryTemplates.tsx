@@ -22,8 +22,10 @@ function useTemplates(meetingId?: string, title?: string, active = false) {
   }
   useEffect(() => {
     const off = meetingId ? window.yogurt.templates.onChange(read) : undefined
+    const folders = meetingId ? window.yogurt.folders.onChange(read) : undefined
+    const meetings = meetingId ? window.yogurt.meetings.onChange(read) : undefined
     void read()
-    return () => { revision.current++; off?.() }
+    return () => { revision.current++; off?.(); folders?.(); meetings?.() }
   }, [meetingId, title, active])
   const change = async (save: () => Promise<TemplateChoices>) => {
     if (busy) return false
@@ -56,12 +58,19 @@ export function NoteTemplate({ meetingId, title, active, disabled, hasSummary }:
   meetingId: string; title: string; active: boolean; disabled: boolean; hasSummary: boolean
 }) {
   const { choices, select, warning } = useTemplates(meetingId, title, active)
-  if (!choices?.templates.length) return warning
+  const why = choices?.explanation?.length ? (
+    <details className="text-[12px] text-muted">
+      <summary className="cursor-pointer">Why these settings?</summary>
+      {choices.explanation.map(line => <p key={line}>{line}</p>)}
+    </details>
+  ) : null
+  if (!choices?.templates.length) return <>{why}{warning}</>
   return <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
     <span id="note-summary-template-label">{t('Summary template')}</span>
     {select('note-summary-template', disabled)}
     {active && choices.automatic && <span className="text-[12px]">{t('Auto')}</span>}
     {hasSummary && <span className="text-[12px]">{t('Existing summaries stay unchanged.')}</span>}
+    {why}
     {warning}
   </div>
 }

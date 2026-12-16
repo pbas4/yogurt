@@ -186,7 +186,7 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
     // Share credentials belong to this computer's keychain, never to an exported backup.
     snap.exec('DROP TABLE IF EXISTS meeting_shares')
     for (const r of snap.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'invalidate_*'").all()) snap.exec('DROP TRIGGER '+q(String(r.name)))
-    snap.exec('DROP TABLE IF EXISTS assistant_tracked; DROP TABLE IF EXISTS assistant_cache; DROP TABLE IF EXISTS assistant_profiles; DROP TABLE IF EXISTS assistant_config')
+    snap.exec('DROP TABLE IF EXISTS assistant_folder_reason; DROP TABLE IF EXISTS assistant_template_reason; DROP TABLE IF EXISTS assistant_tracked; DROP TABLE IF EXISTS assistant_cache; DROP TABLE IF EXISTS assistant_profiles; DROP TABLE IF EXISTS assistant_config')
     // Keep the private directory and template preferences local. Attendee lists and summaries travel with each meeting.
     snap.exec('DROP TABLE IF EXISTS automatic_templates; DROP TABLE IF EXISTS meeting_templates; DROP TABLE IF EXISTS summary_templates; DROP TABLE IF EXISTS saved_people')
     const privateDeletions = read(o.db, 'privateDeletions', 0)

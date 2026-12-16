@@ -119,3 +119,21 @@ it('still searches the transcript when a dated recap asks what a named person sa
   } }, question: 'Summarize what Mina said this week', history: [], now })
   expect(got.rounds).toBe(1)
 })
+
+it('includes local weekdays and retries a false absence for a date with summaries', async () => {
+  const r = rig(1)
+  let attempts = 0
+  const turn = vi.fn<AgentModel['turn']>(async req => {
+    const packed = initial(req.history)
+    expect(packed.sources[0].day).toBe('Monday')
+    const text = ++attempts === 1 ? "I couldn't find anything about Monday." : 'The paper guide was approved. [1]'
+    if (attempts === 2) {
+      expect(JSON.stringify(req.history.at(-2))).toContain('matching summaries')
+      expect(req.tools).toBeUndefined()
+    }
+    return { text, history: req.history, calls: [], read: 1, written: 1 }
+  })
+  const got = await runAgent({ tools: r.tools, model: { contextSize: 16384, count, turn }, question: 'What happened on Monday?', history: [], now })
+  expect(got.answer).toBe('The paper guide was approved. [1]')
+  expect(turn).toHaveBeenCalledTimes(2)
+})

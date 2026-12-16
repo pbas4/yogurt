@@ -270,8 +270,9 @@ export function Note({ id, go = route=>window.yogurt.nav.go(route), onTitleChang
     if (!finishRequested || !hasEnhanced || waitingForTranscript) return
     const enter = () => {
       pickTab('notes', 'enhanced', true)
-      // A delayed summary must leave an open menu or another control's focus alone.
+      // A menu can be open before focus moves from the trigger to its portal.
       const active = document.activeElement
+      if (document.querySelector('[role="menu"]') || active?.closest('[aria-haspopup="menu"]')) return
       if (active === document.body || active?.closest('#workspace-actions') || primaryTabs.current?.contains(active)) summaryButton.current?.focus({ preventScroll: true })
     }
     if (reducedMotion) { enter(); return }

@@ -1,4 +1,4 @@
-import { assistantTables, autoFile, matchingRule, put, read, rules } from './assistant/config'
+import { assistantTables, autoFile, matchingRule, ruleSelection, put, read, rules } from './assistant/config'
 import { clean } from '../shared/assistant'
 import { segmentSpeaker, speakerName } from './speakerName'
 import { isPrivate, privateConversationForDeletion, publicMeeting } from './privateMeetings'
@@ -850,9 +850,38 @@ export class Store {
     const auto = this.db.prepare('SELECT fallback_id FROM automatic_templates WHERE meeting_id = ?').get(meetingId)
     if (!auto) return
     const templates=this.summaryTemplates().templates
-    const name=matchingRule(this.meeting(meetingId)!,rules(this))?.template
-    const match = name==='Yogurt' ? {id:''} : (name && templates.find(t=>clean(t.name)===clean(name))) || titleTemplate(title, templates)
-    this.setMeetingTemplate(meetingId, match?.id ?? String(auto.fallback_id ?? ''))
+    const selection = ruleSelection(this.meeting(meetingId)!, rules(this))
+    const name = selection?.rule.template
+    const explicit = name === 'Yogurt' ? { id: '' } : name && templates.find(t => clean(t.name) === clean(name))
+    const match = explicit || titleTemplate(title, templates)
+    const id = match?.id ?? String(auto.fallback_id ?? '')
+    this.setMeetingTemplate(meetingId, id)
+    const reason = explicit && selection ? selection.reason :
+      (name ? 'Rule template unavailable. ' : '') + (match ? 'Automatic title match' : 'Default when Auto was enabled')
+    this.recordTemplateReason(meetingId, id, reason)
+  }
+  private recordTemplateReason(meetingId: string, id: string, reason: string) {
+    this.db.prepare('INSERT OR REPLACE INTO assistant_template_reason VALUES (?,?,?)').run(meetingId, id || null, reason)
+  }
+  templateChoices(meetingId?: string): TemplateChoices {
+    const choices = this.summaryTemplates(meetingId)
+    if (!meetingId) return choices
+    const explanation: string[] = []
+    const template = this.db.prepare("SELECT reason FROM assistant_template_reason WHERE meeting_id=? AND COALESCE(template_id,'')=?")
+      .get(meetingId, choices.selectedId)
+    if (template) explanation.push('Summary · ' + template.reason)
+    const folder = this.db.prepare('SELECT name,reason FROM assistant_folder_reason JOIN folders ON folders.id=folder_id WHERE meeting_id=?').get(meetingId)
+    if (folder) explanation.push('Folder “' + folder.name + '” · ' + folder.reason)
+    else {
+      const m = this.meeting(meetingId)
+      const selection = m && !m.private && ruleSelection(m, rules(this))
+      if (selection && selection.rule.folder.trim()) {
+        if (this.foldersOf(meetingId).length) explanation.push('Existing folders take priority over automatic filing.')
+        else if (m?.state === 'prepared' || m?.state === 'recording')
+          explanation.push('Planned folder “' + selection.rule.folder.trim() + '” · ' + selection.reason + '. Rechecked when recording stops.')
+      }
+    }
+    return { ...choices, explanation }
   }
   private setMeetingTemplate(meetingId: string, id: string) {
     if (id) {
@@ -905,6 +934,7 @@ export class Store {
       } else {
         this.disableAutoTemplate(meetingId)
         this.setMeetingTemplate(meetingId, id)
+        this.recordTemplateReason(meetingId, id, 'Manual selection')
       }
     })
   }

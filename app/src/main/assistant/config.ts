@@ -1,5 +1,15 @@
+import { defaultAccess } from '../../shared/access'
 import type { DatabaseSync } from 'node:sqlite'
-import { blankProfile, blankRule, clean, seriesKey, type Profile, type Rule, type Contact } from '../../shared/assistant'
+import {
+  blankProfile,
+  blankRule,
+  clean,
+  actionSources,
+  type Profile,
+  type Rule,
+  type Contact,
+} from '../../shared/assistant'
+import { hasConditions, hasResult, matchReasons, ruleMetadata } from '../../shared/meetingRules'
 import { validTemplate } from '../../shared/summaryTemplates'
 import { savedPeople, savePerson } from '../people'
 import type { Store, Meeting } from '../store'
@@ -11,6 +21,25 @@ export function assistantTables(db: DatabaseSync) {
       'CREATE TABLE IF NOT EXISTS assistant_tracked (meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, key TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (meeting_id,key));' +
       'CREATE TABLE IF NOT EXISTS assistant_cache (meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, data TEXT NOT NULL);',
   )
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS invalidate_action_owners AFTER UPDATE OF attendees,own_email ON meetings
+      BEGIN DELETE FROM assistant_cache WHERE meeting_id=new.id; END;
+    CREATE TABLE IF NOT EXISTS assistant_template_reason (
+      meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+      template_id TEXT REFERENCES summary_templates(id) ON DELETE CASCADE, reason TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS assistant_folder_reason (
+      meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, folder_id TEXT NOT NULL, reason TEXT NOT NULL,
+      FOREIGN KEY(folder_id,meeting_id) REFERENCES folder_meetings(folder_id,meeting_id) ON DELETE CASCADE);
+  `)
+  // The read-only approval checker needs the same effective scope as the app,
+  // even before the first visit to AI app permissions.
+  db.prepare("INSERT OR IGNORE INTO assistant_config VALUES ('access', ?)").run(JSON.stringify(defaultAccess))
+  // Older findings can contain unsupported actions from summaries or casual speech.
+  // Refresh only derived data. Historical review decisions and receipts stay intact.
+  if (read<number | boolean>(db, 'actionEvidenceIndexed', false) !== 2) {
+    db.exec('DELETE FROM assistant_cache')
+    put(db, 'actionEvidenceIndexed', 2)
+  }
   // An edit to any source invalidates the derived text, including hidden transcript lines.
   for (const [table, id, events] of [
     ['segments', 'meeting_id', ['INSERT', 'UPDATE', 'DELETE']],
@@ -66,32 +95,39 @@ export function setRules(s: Store, list: Rule[]) {
       !Number.isInteger(r.minMinutes) ||
       r.minMinutes < 0 ||
       r.minMinutes > 1440 ||
-      (![r.title, r.person, r.calendar, r.series].some((x) => x.trim()) && !r.minMinutes) ||
-      ![r.template, r.folder, r.words, r.role, r.focus].some((x) => x.trim())
+      (r.multiple !== undefined && typeof r.multiple !== 'boolean') ||
+      (r.exclude !== undefined &&
+        (typeof r.exclude !== 'string' || r.exclude.length > 200 || r.exclude.includes('\0'))) ||
+      (r.ignore !== undefined &&
+        (!Array.isArray(r.ignore) ||
+          r.ignore.length > actionSources.length ||
+          r.ignore.some((v) => !actionSources.includes(v)))) ||
+      !hasConditions(r) ||
+      !hasResult(r)
     )
       throw Error('A rule needs a condition and a result')
   }
   put(s.db, 'rules', list)
 }
+export function ruleSelection(m: Meeting, list: Rule[]) {
+  const metadata = ruleMetadata(m)
+  for (const [i, rule] of list.entries()) {
+    const reasons = matchReasons(metadata, rule)
+    if (reasons) return { rule, reason: 'Rule ' + (i + 1) + ' · ' + reasons.join(', ') }
+  }
+}
 export function matchingRule(m: Meeting, list: Rule[]) {
-  const duration =
-    m.durationMs ?? (m.endedAt ?? m.eventEndedAt ?? 0) - (m.endedAt ? m.startedAt : (m.eventStartedAt ?? m.startedAt))
-  return list.find(
-    (r) =>
-      clean(m.title).includes(clean(r.title)) &&
-      (!r.person || m.attendees.some((p) => [p.name, p.email || ''].some((x) => clean(x) === clean(r.person)))) &&
-      (!r.calendar || clean(r.calendar) === clean(m.eventCalendarName || '')) &&
-      (!r.series || r.series === seriesKey(m.eventId)) &&
-      (!r.minMinutes || duration >= r.minMinutes * 60000),
-  )
+  return ruleSelection(m, list)?.rule
 }
 export function autoFile(s: Store, id: string) {
   const m = s.meeting(id)
   if (!m || m.trashedAt != null || m.private || s.foldersOf(id).length) return
-  const name = matchingRule(m, rules(s))?.folder.trim()
-  if (!name) return
+  const selection = ruleSelection(m, rules(s))
+  const name = selection?.rule.folder.trim()
+  if (!name || !selection) return
   const folder = s.folders().find((f) => clean(f.name) === clean(name)) ?? s.createFolder(name)
   s.addToFolder(folder.id, id)
+  s.db.prepare('INSERT OR REPLACE INTO assistant_folder_reason VALUES (?,?,?)').run(id, folder.id, selection.reason)
 }
 export function contacts(s: Store): Contact[] {
   const rows = new Map(
@@ -149,7 +185,8 @@ export function restore(s: Store, data: ReturnType<typeof configuration>) {
     if (!selected && data.defaultTemplate !== '') throw Error('Missing default')
     s.chooseSummaryTemplate(selected?.id ?? '')
     for (const p of data.people) {
-      const same = (x: Contact) => (p.email && x.email ? clean(x.email) === clean(p.email) : clean(x.name) === clean(p.name))
+      const same = (x: Contact) =>
+        p.email && x.email ? clean(x.email) === clean(p.email) : clean(x.name) === clean(p.name)
       const existing = contacts(s).find(same)
       if (savePerson(s.db, existing?.id ?? null, { name: p.name, email: p.email || existing?.email }))
         throw Error('Invalid or ambiguous contact')

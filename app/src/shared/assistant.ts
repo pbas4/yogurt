@@ -1,5 +1,7 @@
 import type { CalEvent, Person, SavedPerson } from './types'
 
+export const actionSources = ['Transcript', 'Summary', 'My notes'] as const
+export type ActionSource = (typeof actionSources)[number]
 export const blankRule = {
   title: '',
   person: '',
@@ -12,7 +14,7 @@ export const blankRule = {
   role: '',
   focus: '',
 }
-export type Rule = typeof blankRule
+export type Rule = typeof blankRule & { multiple?: boolean; exclude?: string; ignore?: ActionSource[] }
 export const blankProfile = { team: '', role: '', aliases: '', notes: '' }
 export type Profile = typeof blankProfile
 export type Contact = SavedPerson & Profile
@@ -24,6 +26,7 @@ export type Evidence = {
   startedAt: number
   at: number | null
   quote: string
+  reason?: 'Your spoken commitment' | 'Request addressed to you' | 'Your unchecked note'
   origin: 'Transcript' | 'Summary' | 'My notes' | 'Previously accepted'
 }
 export type Item = {
@@ -41,6 +44,9 @@ export type Recap = {
   series: string
   startedAt: number
   minutes: number
+  durationMs: number
+  calendar: string
+  template: string
   attendees: Person[]
   confirmed: string[]
   projects: string[]

@@ -37,6 +37,16 @@ class ApprovalTest(unittest.TestCase):
     def save(self, mid, record):
         self.db.execute('INSERT INTO assistant_tracked VALUES (?,?,?)',(mid,'key',json.dumps(record)))
 
+    def test_missing_or_malformed_policy_blocks_both_readers(self):
+        for value in [None, {}, {"from": "", "until": "", "excluded": "secret"},
+                      {"from": "invalid", "until": "", "excluded": []}]:
+            self.db.execute("DELETE FROM assistant_config WHERE name='access'")
+            if value is not None:
+                self.db.execute("INSERT INTO assistant_config VALUES ('access',?)", (json.dumps(value),))
+            for reader in [approvals, exports]:
+                with self.assertRaisesRegex(ValueError, "AI app permissions"):
+                    reader(self.db, self.vault)
+
     def test_only_complete_explicit_approval_once(self):
         for r in [dict(handled=True),dict(decision='covered'),dict(decision='dismissed'),
                   dict(self.receipt,vault='/other')]:

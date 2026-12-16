@@ -177,7 +177,8 @@ test('music pauses while recording and plays again after, only if it was playing
 
 test('menu bar: shows recording, and Yogurt keeps running with its window closed', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))
-  const app = await launch(dir)
+  // The background runner suppresses the native window this test must reopen.
+  const app = await launch(dir, { YOGURT_BACKGROUND: '0' })
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('home')).toBeVisible()
@@ -205,7 +206,8 @@ test('menu bar: shows recording, and Yogurt keeps running with its window closed
 
 test('the dock icon and a second launch bring back a closed main window with the tray hidden, even while recording', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))
-  const app = await launch(dir)
+  // The background runner suppresses the native window this test must reopen.
+  const app = await launch(dir, { YOGURT_BACKGROUND: '0' })
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('home')).toBeVisible()

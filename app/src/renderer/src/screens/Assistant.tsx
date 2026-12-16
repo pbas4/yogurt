@@ -1,6 +1,8 @@
-import { useState, useEffect, useRef } from 'react'
+import { hasConditions, hasResult, previewRules, suggestRules } from '../../../shared/meetingRules'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   blankRule,
+  actionSources,
   clean,
   decisions,
   digest,
@@ -179,7 +181,7 @@ function Register({ data, run, open, actions }: View & { actions: boolean }) {
     <>
       <p>
         {actions
-          ? 'Accept checks for duplicates and sends your approval to the local Codex queue. Codex files new tasks in Obsidian on its next check. Dismiss clears the suggestion here only.'
+          ? 'Check the quote or open the source. Accept checks Obsidian for duplicates and queues your approval for Codex. Dismiss clears the suggestion here only.'
           : 'Collected from decision sections in your summaries. Review the evidence and link changes to earlier decisions.'}
       </p>
       <div className="ya-line ya-controls">
@@ -299,6 +301,7 @@ function Register({ data, run, open, actions }: View & { actions: boolean }) {
                   {s.title} · {when(s.startedAt)} · {s.origin}
                   {s.at !== null ? ' ' + stamp(s.at) : ''}
                 </button>
+                {s.reason && <strong>{s.reason}</strong>}
                 <blockquote>{s.quote}</blockquote>
               </div>
             ))}
@@ -549,6 +552,19 @@ function Weekly({ data, open }: View) {
 
 function Rules({ data, run }: View) {
   const [list, setList] = useState(data.rules)
+  const [editing, edit] = useState(-1)
+  const [saving, setSaving] = useState(false)
+  const previews = useMemo(() => previewRules(data.meetings, list), [data.meetings, list])
+  const suggestions = useMemo(() => suggestRules(data.meetings, list), [data.meetings, list])
+  const incomplete = list.findIndex(
+    (r) =>
+      !hasConditions(r) || !hasResult(r) || !Number.isInteger(r.minMinutes) || r.minMinutes < 0 || r.minMinutes > 1440,
+  )
+  const add = (r: Rule) => {
+    update([...list, r])
+    edit(list.length)
+    requestAnimationFrame(() => document.getElementById('rule-' + list.length)?.scrollIntoView({ block: 'start' }))
+  }
   const [dirty, setDirty] = useState(false)
   const update = (rows: Rule[]) => {
     setList(rows)
@@ -558,24 +574,56 @@ function Rules({ data, run }: View) {
     const rows = [...list]
     rows.splice(i + n, 0, ...rows.splice(i, 1))
     update(rows)
+    edit(rows.indexOf(list[editing]))
   }
   const series = new Map(data.meetings.filter((m) => m.series).map((m) => [m.series, m.title]))
   return (
     <>
       <p>
-        The first rule matching every filled condition wins. Blank conditions match anything. Manual template and folder
-        choices take priority. Duration uses the calendar estimate until recording ends.
+        The first rule that meets every condition wins. Manual choices take priority. Preview matches against finished
+        meetings before saving. Existing notes and folders stay in place.
       </p>
-      <div className="ya-line ya-controls">
-        <button className="workspace-button" onClick={() => update([...list, { ...blankRule }])}>
+      <details className="ya-box ya-suggestions">
+        <summary>Suggested rules · {suggestions.length}</summary>
+        <p>
+          Based on recurring series or the same title and calendar on different days. Review a draft and save to enable
+          it.
+        </p>
+        {!suggestions.length && <p>No uncovered patterns found yet.</p>}
+        {suggestions.map(({ rule, title, count, days, existingFolder }, i) => (
+          <div className="ya-row" key={i}>
+            <div className="ya-line">
+              <h3>{title}</h3>
+              <button className="workspace-button" disabled={saving || list.length >= 200} onClick={() => add(rule)}>
+                Review draft
+              </button>
+            </div>
+            <p>
+              {rule.series ? 'Recurring series' : 'Repeated title'} · {count} meetings on {days} days
+            </p>
+            <p>
+              {rule.template || 'Automatic by title'} · {existingFolder ? 'Shared folder' : 'Suggested folder'} “
+              {rule.folder}”
+            </p>
+          </div>
+        ))}
+      </details>
+      <div className="ya-line ya-controls ya-rule-tools">
+        <button
+          className="workspace-button"
+          disabled={saving || list.length >= 200}
+          onClick={() => add({ ...blankRule, multiple: true })}
+        >
           <Plus size={14} />
           Add rule
         </button>
         <button
           className="workspace-button primary"
-          disabled={!dirty}
+          disabled={!dirty || saving || incomplete !== -1}
           onClick={async () => {
+            setSaving(true)
             if (await run({ type: 'rules', list })) setDirty(false)
+            setSaving(false)
           }}
         >
           Save rules
@@ -583,13 +631,22 @@ function Rules({ data, run }: View) {
         {dirty && (
           <button
             className="workspace-button"
+            disabled={saving}
             onClick={() => {
+              edit(-1)
               setList(data.rules)
               setDirty(false)
             }}
           >
             Discard
           </button>
+        )}
+        {dirty && (
+          <span role="status">
+            {incomplete === -1
+              ? 'Unsaved changes'
+              : 'Check rule ' + (incomplete + 1) + ' · set a condition and result with a valid duration.'}
+          </span>
         )}
       </div>
       <datalist id="ya-folders">
@@ -598,11 +655,32 @@ function Rules({ data, run }: View) {
         ))}
       </datalist>
       {list.map((r, i) => {
+        const preview = previews[i]
+        const wins = preview.filter((hit) => hit.winner === i).length
+        const title =
+          r.title || series.get(r.series) || r.person || r.calendar || (r.minMinutes ? r.minMinutes + '+ min' : '')
+        const ignored = r.ignore ?? []
         const set = (p: Partial<Rule>) => update(list.map((v, n) => (i === n ? { ...v, ...p } : v)))
         return (
-          <section className="ya-box" key={i}>
+          <fieldset id={'rule-' + i} className="ya-box ya-rule" key={i} disabled={saving}>
             <div className="ya-line">
-              <h3>Rule {i + 1}</h3>
+              <button
+                className="ya-rule-name"
+                aria-expanded={editing === i}
+                onClick={() => edit(editing === i ? -1 : i)}
+              >
+                <span>
+                  Rule {i + 1} · {title || (r.exclude ? 'Except ' + r.exclude : 'New rule')}
+                </span>
+                <small>{[r.template || 'Automatic by title', r.folder, r.role].filter(Boolean).join(' · ')}</small>
+              </button>
+              <button
+                className="workspace-button"
+                aria-expanded={editing === i}
+                onClick={() => edit(editing === i ? -1 : i)}
+              >
+                {editing === i ? 'Close' : 'Edit'} · {wins} {wins === 1 ? 'match' : 'matches'}
+              </button>
               <button aria-label="Move up" className="workspace-button" disabled={!i} onClick={() => move(i, -1)}>
                 <ArrowUp size={14} />
               </button>
@@ -617,87 +695,171 @@ function Rules({ data, run }: View) {
               <button
                 aria-label="Remove rule"
                 className="workspace-button"
-                onClick={() => update(list.filter((_, index) => index !== i))}
+                onClick={() => {
+                  const rows = list.filter((_, index) => index !== i)
+                  update(rows)
+                  edit(rows.indexOf(list[editing]))
+                }}
               >
                 <Trash2 size={14} />
               </button>
             </div>
-            <div className="ya-grid">
-              <label>
-                Title contains
-                <input value={r.title} onChange={(e) => set({ title: e.target.value })} />
-              </label>
-              <label>
-                Attendee name or email
-                <input value={r.person} onChange={(e) => set({ person: e.target.value })} />
-              </label>
-              <label>
-                Calendar name
-                <input value={r.calendar} onChange={(e) => set({ calendar: e.target.value })} />
-              </label>
-              <label>
-                Minimum minutes
-                <input
-                  type="number"
-                  min={0}
-                  max={1440}
-                  value={r.minMinutes || ''}
-                  onChange={(e) => set({ minMinutes: Number(e.target.value) })}
-                />
-              </label>
-              <label>
-                Recurring series
-                <select value={r.series} onChange={(e) => set({ series: e.target.value })}>
-                  <option value="">Any series</option>
-                  {r.series && !series.has(r.series) && <option value={r.series}>Saved series</option>}
-                  {[...series].map(([key, title]) => (
-                    <option key={key} value={key}>
-                      {title} · {key.slice(-6)}
-                    </option>
+            {editing === i && (
+              <>
+                <details className="ya-preview" open>
+                  <summary>
+                    Preview · {wins} would use this rule
+                    {preview.length > wins && ' · ' + (preview.length - wins) + ' other matches'}
+                  </summary>
+                  <div>
+                    {!preview.length && (
+                      <p>{hasConditions(r) ? 'No matching meetings yet.' : 'Enter a condition to preview matches.'}</p>
+                    )}
+                    {preview.map(({ meeting, winner, reasons }) => (
+                      <div className="ya-preview-row" key={meeting.id}>
+                        <strong>{meeting.title || 'Untitled meeting'}</strong> · {when(meeting.startedAt)}
+                        <p>
+                          {winner === i
+                            ? reasons.join(', ')
+                            : winner < 0
+                              ? 'Choose a result'
+                              : 'Rule ' + (winner + 1) + ' takes priority'}
+                          {winner === i && r.folder.trim() && !!meeting.projects.length && ' · Existing folder kept'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+                <h3>Conditions</h3>
+                <p>
+                  Separate alternatives with commas. Leave fields blank to match anything. Duration uses the calendar
+                  estimate until recording ends.
+                </p>
+                <div className="ya-grid">
+                  <label>
+                    Title contains any of
+                    <input
+                      value={r.title}
+                      maxLength={200}
+                      placeholder="Daily, Standup, Daily Scrum"
+                      onChange={(e) => set({ title: e.target.value, multiple: true })}
+                    />
+                    {!r.multiple && r.title.includes(',') && <small>Saved as a single phrase until edited.</small>}
+                  </label>
+                  <label>
+                    Exclude titles containing
+                    <input
+                      value={r.exclude || ''}
+                      maxLength={200}
+                      placeholder="Retro, Cancelled"
+                      onChange={(e) => set({ exclude: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Attendee name or email
+                    <input maxLength={200} value={r.person} onChange={(e) => set({ person: e.target.value })} />
+                  </label>
+                  <label>
+                    Calendar name
+                    <input maxLength={200} value={r.calendar} onChange={(e) => set({ calendar: e.target.value })} />
+                  </label>
+                  <label>
+                    Minimum minutes
+                    <input
+                      type="number"
+                      min={0}
+                      max={1440}
+                      value={r.minMinutes || ''}
+                      onChange={(e) => set({ minMinutes: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    Recurring series
+                    <select value={r.series} onChange={(e) => set({ series: e.target.value })}>
+                      <option value="">Any series</option>
+                      {r.series && !series.has(r.series) && <option value={r.series}>Saved series</option>}
+                      {[...series].map(([key, title]) => (
+                        <option key={key} value={key}>
+                          {title} · {key.slice(-6)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <h3>Apply</h3>
+                <div className="ya-grid">
+                  <label>
+                    Summary template
+                    <select value={r.template} onChange={(e) => set({ template: e.target.value })}>
+                      <option value="">Automatic by title</option>
+                      {['Yogurt', ...data.templates].map((name) => (
+                        <option key={name}>{name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    File in folder
+                    <input
+                      maxLength={200}
+                      list="ya-folders"
+                      value={r.folder}
+                      onChange={(e) => set({ folder: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Role or responsibility
+                    <input
+                      maxLength={200}
+                      value={r.role}
+                      placeholder="FE Lead"
+                      onChange={(e) => set({ role: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Highlight in summary
+                    <input
+                      value={r.focus}
+                      placeholder="Blockers or Jira references"
+                      maxLength={200}
+                      onChange={(e) => set({ focus: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <label>
+                  Project vocabulary, comma-separated
+                  <textarea
+                    rows={2}
+                    placeholder="Product names, teams, technical terms"
+                    maxLength={4000}
+                    value={r.words}
+                    onChange={(e) => set({ words: e.target.value })}
+                  />
+                </label>
+                <p>Vocabulary also applies to this folder. Yogurt files unfiled meetings when recording stops.</p>
+                <h3>Suggest actions from</h3>
+                <div className="ya-line ya-sources">
+                  {actionSources.map((source, n) => (
+                    <label key={source}>
+                      <input
+                        type="checkbox"
+                        checked={!ignored.includes(source)}
+                        onChange={(e) =>
+                          set({ ignore: e.target.checked ? ignored.filter((v) => v !== source) : [...ignored, source] })
+                        }
+                      />
+                      {['Spoken commitments', 'Summary actions', 'My notes'][n]}
+                    </label>
                   ))}
-                </select>
-              </label>
-            </div>
-            <h3>Apply</h3>
-            <div className="ya-grid">
-              <label>
-                Summary template
-                <select value={r.template} onChange={(e) => set({ template: e.target.value })}>
-                  <option value="">Automatic by title</option>
-                  {['Yogurt', ...data.templates].map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                File in folder
-                <input list="ya-folders" value={r.folder} onChange={(e) => set({ folder: e.target.value })} />
-              </label>
-              <label>
-                Role or responsibility
-                <input value={r.role} placeholder="FE Lead" onChange={(e) => set({ role: e.target.value })} />
-              </label>
-              <label>
-                Highlight in summary
-                <input
-                  value={r.focus}
-                  placeholder="Blockers or Jira references"
-                  maxLength={200}
-                  onChange={(e) => set({ focus: e.target.value })}
-                />
-              </label>
-            </div>
-            <label>
-              Project vocabulary, comma-separated
-              <textarea
-                rows={2}
-                placeholder="Product names, teams, technical terms"
-                value={r.words}
-                onChange={(e) => set({ words: e.target.value })}
-              />
-            </label>
-            <p>These terms also apply to meetings in this folder. Folder creation happens when recording stops.</p>
-          </section>
+                </div>
+                <p>
+                  {ignored.length === actionSources.length
+                    ? 'Action suggestions are off for this rule.'
+                    : 'Applies to new and existing suggestions.'}{' '}
+                  Nothing is sent to Obsidian without your approval.
+                </p>
+              </>
+            )}
+          </fieldset>
         )
       })}
       {!list.length && <div className="ya-blank">Automatic title matching is active. Add a rule to customize it.</div>}

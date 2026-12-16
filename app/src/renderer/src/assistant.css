@@ -193,3 +193,59 @@
 .ya [role='alert'] {
   color: var(--danger, #b84020);
 }
+.ya-rule-tools {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 1;
+  padding: 10px 0;
+}
+.ya-rule-tools span,
+.ya-rule-name small,
+.ya-preview p,
+.ya-rule p,
+.ya-suggestions p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ya-rule {
+  min-width: 0;
+  scroll-margin-top: 85px;
+  padding: 15px 16px;
+}
+.ya-rule-name {
+  text-align: start;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 600;
+}
+.ya-rule-name small {
+  display: block;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.ya-rule-name:hover span,
+.ya-rule-name[aria-expanded=true] span {
+  color: var(--accent);
+}
+.ya-preview {
+  background: var(--bg);
+  border-radius: 8px;
+  font-size: 13px;
+  padding: 10px 12px;
+}
+.ya-preview > div {
+  max-height: 165px;
+  overflow-y: auto;
+}
+.ya-preview-row {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  margin-top: 7px;
+}
+.ya-preview-row p {
+  margin: 2px 0;
+}
+.ya-sources {
+  gap: 6px 20px;
+}
